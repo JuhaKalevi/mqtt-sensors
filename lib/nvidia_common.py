@@ -1,19 +1,11 @@
-"""NVIDIA GPU ids and devices shared by nvidia_gpu_power.py, windows/nvidia_gpu_power.py and wildrig_status.py.
-
-Power and energy are slot-keyed on the machine device (<slot>_gpu<N>_power / _energy, generic names), so the history
-of a slot spans GPU swaps for power tracking. The health stats follow the card: keyed by its UUID plus a short model
-name for readability (gpu_<uuid>_<Model>_<metric>, e.g. gpu_8b1c…_RTX4080_temperature), on its own HA child device
-of the machine. The child name may start with a board-partner prefix from nvidia-smi pci.sub_device_id; unique ids
-still use short_model() of the nvidia-smi name.
-"""
 import json, re, subprocess
 from lib.mqtt_common import (
     id_slug, slot_id, make_child_device, make_power_discovery, make_energy_discovery, make_sensor_discovery
 )
 
 VRAM_NEAR_FULL = 90.0
-# Names as listed by `nvidia-smi --help-query-gpu`. One unknown name makes nvidia-smi reject the whole query
-# (no CSV at all), so only add a field after checking it there. There is no PCIe replay counter field.
+
+
 SLOWDOWN_FIELDS = (
     "clocks_event_reasons.hw_slowdown",
     "clocks_event_reasons.hw_thermal_slowdown",
@@ -22,8 +14,7 @@ SLOWDOWN_FIELDS = (
 )
 STALL_FIELDS = ["pcie.link.gen.gpucurrent", "pcie.link.width.current", *SLOWDOWN_FIELDS]
 
-# pci.sub_device_id is listed by `nvidia-smi --help-query-gpu` ("PCI Sub System id, in hex").
-# Low 16 bits are the subsystem vendor. NVIDIA (10DE) is omitted (Founders / reference). Unknown vendors: no prefix.
+
 BOARD_PARTNERS = {
     0x1462: "MSI",
     0x1043: "ASUS",
@@ -36,7 +27,6 @@ BOARD_PARTNERS = {
 }
 
 def partner_prefix(sub_device_id):
-    """Board-partner name from pci.sub_device_id, or "" for NVIDIA, unknown, or unreadable."""
     raw = str(sub_device_id or "").strip()
     if not raw or raw.startswith("["):
         return ""
@@ -50,7 +40,6 @@ def partner_prefix(sub_device_id):
     return BOARD_PARTNERS.get(vendor, "")
 
 def gpu_child_name(name, sub_device_id=""):
-    """Child device name: optional partner prefix plus the cleaned nvidia-smi name."""
     prefix = partner_prefix(sub_device_id)
     return f"{prefix} {name}" if prefix else name
 
@@ -60,30 +49,23 @@ def clean_gpu_name(name):
     return name or "GPU"
 
 def short_model(name):
-    """nvidia-smi name without "NVIDIA GeForce " and spaces, case kept: "NVIDIA GeForce RTX 4080" -> "RTX4080"."""
     return re.sub(r"[^A-Za-z0-9]+", "", re.sub(r"^(NVIDIA\s+)?(GeForce\s+)?", "", name.strip(), flags=re.I)) or "GPU"
 
 def gpu_device_id(uuid):
-    """HA device identifier of a GPU: its nvidia-smi UUID ("GPU-…"), slugged."""
     return id_slug(uuid)
 
 def gpu_stat_id(uuid, name, metric):
-    """GPU health stat: gpu_<uuid>_<short model>_<metric>."""
     return f"{gpu_device_id(uuid)}_{short_model(name)}_{metric}"
 
 def gpu_device(uuid, name, machine_device, sub_device_id=""):
-    """The GPU's HA device: a child device of the machine (HA 2026.11+), keyed by its UUID, named by its model
-    with a board-partner prefix when pci.sub_device_id is a known vendor."""
     return make_child_device(machine_device, gpu_device_id(uuid), gpu_child_name(name, sub_device_id))
 
 def gpu_inventory():
-    """One nvidia-smi query: [{"idx", "uuid", "name", "bus", "sub_device_id"}] in nvidia-smi index order; bus is the PCI bus number."""
     out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name,pci.bus_id,pci.sub_device_id", "--format=csv,noheader"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     rows = [[p.strip() for p in line.split(",")] for line in out.splitlines() if line.count(",") == 4]
     return [{"idx": int(r[0]), "uuid": r[1], "name": clean_gpu_name(r[2]), "bus": int(r[3].split(":")[1], 16), "sub_device_id": r[4]} for r in rows]
 
 def parse_line(line):
-    """One CSV row of the nvidia_gpu_power query (index, name, pci.sub_device_id, power.draw, …, uuid), or None for anything else."""
     parts = [p.strip() for p in line.split(",")]
     if len(parts) < 5:
         return None
@@ -98,7 +80,6 @@ def parse_line(line):
     return {"idx": idx, "name": clean_gpu_name(parts[1]), "sub_device_id": parts[2], "power": power, "uuid": parts[-1], "extra": parts[4:-1]}
 
 def read_n(proc, n):
-    """The next n rows (one sample of n GPUs) from a `--loop` stream; None at EOF."""
     rows = []
     while len(rows) < n:
         line = proc.stdout.readline()
@@ -110,15 +91,12 @@ def read_n(proc, n):
     return rows
 
 def no_data(rc, output):
-    """Exit message when nvidia-smi gave no rows, with its exit code and output (e.g. an unknown query field)."""
     return f"nvidia-smi produced no data (rc={rc}): {' '.join(output.split())[:500] or 'no output'}"
 
 def stall_fields(stats):
-    """nvidia-smi fields for PCIe link and throttle slowdown, only with NVIDIA_GPU_STATS."""
     return list(STALL_FIELDS) if stats else []
 
 def mem_total_index(stats):
-    """Index of memory.total in the sample's extra list (after STATS and stall fields)."""
     return len(stats) + (len(STALL_FIELDS) if stats else 0)
 
 def stat_value(stats, extra, i):
@@ -154,9 +132,6 @@ def _stall_entity(prefix, availability_topic, g, device, metric, title, unit, de
     return {"state": state, "config": f"{prefix}/sensor/{obj}/config", "disc": disc, "attrs": attrs}
 
 def gpu_entities(prefix, availability_topic, g, stats, machine_device, multi):
-    """Topics and discovery of one GPU sample row g (idx, name, uuid, extra): power and energy on the machine device
-    (generic slot ids, named by the current card's model: "GeForce RTX 4080 Power", "GeForce RTX 4080 (GPU <N>) Power"
-    when the machine has several), stats on the GPU's child device (named by the model, with a board-partner prefix)."""
     device = gpu_device(g["uuid"], g["name"], machine_device, g.get("sub_device_id"))
 
     def topics(metric):
@@ -197,7 +172,6 @@ def gpu_entities(prefix, availability_topic, g, stats, machine_device, multi):
     return entry
 
 def gpu_discovery(g):
-    """(config topic, discovery dict) for every entity of one GPU entry."""
     yield g["config_p"], g["disc_p"]
     yield g["config_e"], g["disc_e"]
     for _, _, config, disc in g["stats"]:
@@ -208,7 +182,6 @@ def gpu_discovery(g):
             yield ent["config"], ent["disc"]
 
 def publish_gpu_extras(client, g, extra, stats):
-    """Publish VRAM near_full and the stall sensors for one sample. Regular stat states are published by the caller."""
     if g["mem_attrs"]:
         i = next((j for j, s in enumerate(stats) if s[0] == "memory.used"), None)
         if i is not None and i < len(extra) and not extra[i].startswith("["):

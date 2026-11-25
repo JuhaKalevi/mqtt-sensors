@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""WildRig Multi mining switch; per-GPU enable switch, intensity, hashrate, reject ratio, optional Pearl profitability factor → MQTT + HA."""
+
 import json, os, time, http.client
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, make_switch_discovery, make_number_discovery,
     create_client, slot_id, switch_mode
 )
 from lib.nvidia_common import gpu_device, gpu_inventory, gpu_stat_id
+from lib.env_common import env_str, env_int
 from lib.system_common import service_manager
 
 SERVICE = "wildrig-multi"
@@ -24,10 +25,10 @@ OBJ_AVAIL = slot_id("wildrig")
 
 SERVICES = service_manager()
 MODE = switch_mode("WILDRIG_SWITCH_MODE")
-WILDRIG_HOST = os.getenv("WILDRIG_HOST", "127.0.0.1")
-WILDRIG_PORT = int(os.getenv("WILDRIG_PORT", "60061"))
-SPOT_TOPIC = os.getenv("ELECTRICITY_EUR_PER_KWH_TOPIC") or None
-SPOT_FIXED = os.getenv("ELECTRICITY_EUR_PER_KWH")
+WILDRIG_HOST = env_str("WILDRIG_HOST", "127.0.0.1")
+WILDRIG_PORT = env_int("WILDRIG_PORT", 60061)
+SPOT_TOPIC = env_str("ELECTRICITY_EUR_PER_KWH_TOPIC") or None
+SPOT_FIXED = env_str("ELECTRICITY_EUR_PER_KWH")
 SPOT_FIXED = float(SPOT_FIXED) if SPOT_FIXED not in (None, "") else None
 PROFIT_WANTED = SPOT_TOPIC is not None or SPOT_FIXED is not None
 
@@ -133,9 +134,6 @@ def mining_set(active):
     return set(gpu_list) if active else set()
 
 def flush_pending():
-    """Apply the commands of the last second with at most one restart. The main switch is the unit (OFF stops it,
-    ON starts it with the enabled GPUs); a GPU switch only edits the enabled list, which survives the main switch.
-    The list never goes empty (the miner would take every GPU): the last enabled GPU's OFF is ignored."""
     global pending_main
     if pending_main is None and not pending_mining and not pending_intensity:
         return

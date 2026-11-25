@@ -1,4 +1,3 @@
-"""Chia helpers shared by the chia_* collectors."""
 from pathlib import Path
 
 def chia_root():

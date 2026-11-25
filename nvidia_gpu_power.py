@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NVIDIA GPU power + energy → MQTT + Home Assistant discovery (nvidia-smi --loop). No select(); N lines per sample."""
+
 import time, subprocess, json, signal, os, traceback
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device,
@@ -8,6 +8,7 @@ from lib.mqtt_common import (
 from lib.nvidia_common import (
     gpu_entities, gpu_discovery, stall_fields, stat_value, publish_gpu_extras, parse_line, read_n, no_data
 )
+from lib.env_common import env_str
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device()
@@ -28,12 +29,12 @@ ALL_STATS = [
     ("clocks_event_reasons.active", "throttle_reasons", "Throttle Reasons", None, None),
 ]
 
-STATS = ALL_STATS if os.environ["NVIDIA_GPU_STATS"] else []
+STATS = ALL_STATS if env_str("NVIDIA_GPU_STATS") else []
 FIELDS = ",".join(["index", "name", "pci.sub_device_id", "power.draw"] + [s[0] for s in STATS] + stall_fields(STATS) + (["memory.total"] if STATS else []) + ["uuid"])
 
 QUERY = ["nvidia-smi", f"--query-gpu={FIELDS}", "--format=csv,noheader,nounits"]
 
-# One plain query first: the GPU count for read_n() and, on failure, nvidia-smi's own message and exit code.
+
 listed = subprocess.run(QUERY, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 first = [r for r in map(parse_line, listed.stdout.splitlines()) if r]
 if not first:
@@ -93,7 +94,6 @@ def publish(sample):
                 client.publish(state, stat_value(STATS, s["extra"], i))
         publish_gpu_extras(client, g, s["extra"], STATS)
 
-# A stream that ends (driver reload, nvidia-smi killed) or a bad sample exits non-zero so systemd restarts it.
 try:
     publish(first)
     while (sample := read_n(proc, expected)) is not None:

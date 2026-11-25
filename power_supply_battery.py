@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Power supply battery capacity → MQTT + Home Assistant discovery (sysfs)."""
+
 import json, time
 from pathlib import Path
 from lib.mqtt_common import (
@@ -42,7 +42,6 @@ def battery_key(d):
     return d.name
 
 def object_id(key, dirs, peripheral):
-    """System battery: slot-keyed. Peripheral: keyed by the device (model + first serial_number of the group), no slot, so it keeps its entity on any machine."""
     if not peripheral:
         return slot_id(f"power_supply_{key}")
     serial = next((s for s in (read_opt(d / "serial_number") for d in dirs) if s), "")
@@ -91,8 +90,7 @@ def drop_battery(key):
         b["fd"].close()
     except OSError:
         pass
-    # retained: clear stored message. A machine that has this peripheral now gets the cleared config too, and
-    # republishes it (rediscovery) as its own child: HA cannot move a child device to another parent otherwise.
+
     client.publish(b["config"], "", retain=True)
 
 def choose(dirs):
@@ -115,7 +113,7 @@ def sync_batteries():
             except OSError:
                 b["name"] = ""
         if b and b["peripheral"] != peripheral:
-            client.publish(b["config"], "", retain=True)  # retained: clear stored message
+            client.publish(b["config"], "", retain=True)
             state, config, disc = discovery_for(picked, key, peripheral, dirs)
             b["peripheral"] = peripheral
             b["state"] = state

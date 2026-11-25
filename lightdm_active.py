@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LightDM service active → MQTT + Home Assistant switch (service_manager(); start/stop only in control mode)."""
+
 import json, time
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, create_client,

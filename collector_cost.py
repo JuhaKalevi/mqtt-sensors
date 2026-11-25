@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-collector CPU and context-switch rates → MQTT + Home Assistant discovery (/proc, 1 s)."""
+
 import json, os, time
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id

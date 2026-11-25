@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monero network difficulty, block times, block reward → MQTT + HA (xmrchain.net)."""
+
 import json, sys, time, http.client
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -89,13 +89,13 @@ client.loop_start()
 try:
     while True:
         difficulty, reward, rate, nominal, period, current, window_secs, window_blocks = metrics()
-        client.publish(STATE_DIFF, str(difficulty), retain=True)  # retained: slow interval
+        client.publish(STATE_DIFF, str(difficulty), retain=True)
         client.publish(STATE_NOM, format(nominal, ".15g"))
         client.publish(STATE_PER, format(period, ".15g"))
         client.publish(STATE_CUR, format(current, ".15g"))
         client.publish(ATTRS_CUR, json.dumps({"window_secs": window_secs, "window_blocks": window_blocks}))
-        client.publish(STATE_REW, format(reward, ".15g"), retain=True)  # retained: slow interval
-        client.publish(STATE_RATE, format(rate, ".15g"), retain=True)  # retained: read at startup by xmrig_status
+        client.publish(STATE_REW, format(reward, ".15g"), retain=True)
+        client.publish(STATE_RATE, format(rate, ".15g"), retain=True)
         time.sleep(60.0)
 except KeyboardInterrupt:
     pass

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chia recompute server processing time → MQTT + Home Assistant discovery (service_manager().follow_log)."""
+
 import json, re
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id

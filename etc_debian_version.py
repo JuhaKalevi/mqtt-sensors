@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""/etc/debian_version → MQTT + Home Assistant discovery, published when its contents change (inotify on /etc)."""
+
 import ctypes, json, os, struct
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id

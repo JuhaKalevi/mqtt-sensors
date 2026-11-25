@@ -1,12 +1,7 @@
-"""Host system interfaces: service manager and login sessions (systemd/logind backends)."""
 import os, subprocess
 from contextlib import contextmanager
 
 class SystemdServiceManager:
-    """Service manager backend. Contract: is_active(name) -> bool, start(name), stop(name), follow_log(name) -> context manager yielding an iterator of new log lines (text, newline kept; stopped on exit); name is the bare service name ("lightdm", "ollama", "chia_recompute_server").
-    Collectors only use service_manager() and these four methods, never systemd directly. systemd is the only shipped backend.
-    Another init system (OpenRC, runit, s6, ...): add a class with the same four methods and return it from service_manager(); no collector changes."""
-
     def is_active(self, name):
         return os.path.isdir(f"/sys/fs/cgroup/system.slice/{name}.service")
 
@@ -40,10 +35,6 @@ def service_manager():
     return SystemdServiceManager()
 
 class LogindSessionSource:
-    """Login session backend. Contract: active_users() -> list of user names with an active or online session (unsorted).
-    Collectors only use session_source() and this method, never logind directly. logind's /run/systemd/users is the only shipped backend; elogind writes the same files, so non-systemd hosts with elogind already work.
-    Another session tracker (ConsoleKit2, seatd, utmp, ...): add a class with the same method and return it from session_source(); no collector changes."""
-
     USERS = "/run/systemd/users"
 
     def active_users(self):

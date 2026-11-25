@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""XMRig intensity baseline, hashrate plateau and opt-in contention control shared by Linux and Windows."""
+
 import time
 from collections import deque
 

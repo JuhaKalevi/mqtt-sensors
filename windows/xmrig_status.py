@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Windows XMRig hashrate, reject ratio, mining switch, intensity, optional profitability factor → MQTT + HA.
 
-Linux reference: xmrig_status.py. Same object ids and HA meaning. HTTP only.
-"""
 import json, os, sys, time, http.client
 from pathlib import Path
 from urllib.parse import urlparse
@@ -13,21 +10,22 @@ from lib.mqtt_common import (
     create_client, slot_id
 )
 from lib.xmrig_common import MiningIntensity, Contention
+from lib.env_common import env_str, env_int
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device("windows")
 CLIENT_ID = f"xmrig-{MACHINE_ID}"
 settings = get_mqtt_settings()
 PREFIX = settings["prefix"]
-XMRIG_HOST = os.getenv("XMRIG_HOST", "127.0.0.1")
-XMRIG_PORT = int(os.getenv("XMRIG_PORT", "44444"))
-XMRIG_TOKEN = os.getenv("XMRIG_TOKEN") or None
-SPOT_TOPIC = os.getenv("ELECTRICITY_EUR_PER_KWH_TOPIC") or None
-SPOT_FIXED = os.getenv("ELECTRICITY_EUR_PER_KWH")
+XMRIG_HOST = env_str("XMRIG_HOST", "127.0.0.1")
+XMRIG_PORT = env_int("XMRIG_PORT", 44444)
+XMRIG_TOKEN = env_str("XMRIG_TOKEN") or None
+SPOT_TOPIC = env_str("ELECTRICITY_EUR_PER_KWH_TOPIC") or None
+SPOT_FIXED = env_str("ELECTRICITY_EUR_PER_KWH")
 SPOT_FIXED = float(SPOT_FIXED) if SPOT_FIXED not in (None, "") else None
-HA_URL = os.getenv("HA_URL", "http://127.0.0.1:8123").rstrip("/")
-HA_TOKEN = os.getenv("HA_TOKEN") or None
-HA_SPOT_ENTITY = os.getenv("HA_ELECTRICITY_ENTITY", "sensor.porssisahko_electricity_price")
+HA_URL = env_str("ELECTRICITY_HA_URL", "http://127.0.0.1:8123").rstrip("/")
+HA_TOKEN = env_str("ELECTRICITY_HA_TOKEN") or None
+HA_SPOT_ENTITY = env_str("ELECTRICITY_HA_ENTITY", "sensor.porssisahko_electricity_price")
 HA_SPOT = HA_TOKEN is not None and SPOT_TOPIC is None and SPOT_FIXED is None
 PROFIT_WANTED = SPOT_TOPIC is not None or SPOT_FIXED is not None or HA_TOKEN is not None
 
@@ -77,8 +75,8 @@ baseline_profile = None
 profile_key = None
 core_step = None
 pending_intensity = None
-MINING = MiningIntensity(os.environ["XMRIG_POWER_BASELINE_W"], os.environ["XMRIG_HASHRATE_PLATEAU_HS"])
-CONTENTION = Contention(MINING) if os.environ["XMRIG_CONTENTION_MODE"] == "control" else None
+MINING = MiningIntensity(env_str("XMRIG_POWER_BASELINE_W"), env_str("XMRIG_HASHRATE_PLATEAU_HS"))
+CONTENTION = Contention(MINING) if env_str("XMRIG_CONTENTION_MODE") == "control" else None
 
 def auth_headers():
     h = {"Content-Type": "application/json"}
@@ -217,7 +215,6 @@ def inputs_ready():
         and spot > 0
         and power_w is not None
     )
-
 
 def auto_threads(n, target):
     try:

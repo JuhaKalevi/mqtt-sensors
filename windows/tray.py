@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Windows tray: run the collectors in this folder with no console window."""
+
 import ctypes, os, subprocess, sys, time
 from ctypes import wintypes
 from pathlib import Path
