@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Previous system reset reason (x86/amd, current boot) → MQTT + Home Assistant discovery, once (/dev/kmsg)."""
+
 import json, os, re
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id
@@ -15,7 +15,7 @@ OBJ = slot_id("kmsg_reset_reason")
 STATE = f"{PREFIX}/sensor/{OBJ}/state"
 ATTRS = f"{PREFIX}/sensor/{OBJ}/attributes"
 CONFIG = f"{PREFIX}/sensor/{OBJ}/config"
-DISCOVERY = make_sensor_discovery("Previous System Reset Reason", STATE, None, OBJ, DEVICE, json_attributes_topic=ATTRS)  # run-once: no availability
+DISCOVERY = make_sensor_discovery("Previous System Reset Reason", STATE, None, OBJ, DEVICE, json_attributes_topic=ATTRS)
 
 def kmsg():
     fd = os.open("/dev/kmsg", os.O_RDONLY | os.O_NONBLOCK)
@@ -36,9 +36,9 @@ client = create_client(CLIENT_ID, settings)
 client.connect(settings["host"], settings["port"], keepalive=60)
 client.loop_start()
 for info in [
-    client.publish(CONFIG, json.dumps(DISCOVERY), qos=1, retain=True),  # retained: run-once
-    client.publish(ATTRS, json.dumps({"code": code}), qos=1, retain=True),  # retained: run-once
-    client.publish(STATE, reason, qos=1, retain=True),  # retained: run-once
+    client.publish(CONFIG, json.dumps(DISCOVERY), qos=1, retain=True),
+    client.publish(ATTRS, json.dumps({"code": code}), qos=1, retain=True),
+    client.publish(STATE, reason, qos=1, retain=True),
 ]:
     info.wait_for_publish()
 client.loop_stop()

@@ -1,42 +1,26 @@
 #!/usr/bin/env python3
-"""Generic shared MQTT + Home Assistant helpers: settings, identity (slot ids), discovery, client + availability and rediscovery.
-Family-specific helpers live in lib/<family>_common.py."""
-import os, re, socket, threading
+
+import re, socket, threading
 import paho.mqtt.client as mqtt
+from lib.env_common import env_str, env_int, env_choice
 
 DISCOVERY_SETTLE_SEC = 2
 
-
-def load_dotenv(path=".env"):
-    if not os.path.isfile(path):
-        return
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
 
 def get_hostname():
     return socket.gethostname().split(".")[0]
 
 def id_slug(text):
-    """Lowercase slug [a-z0-9_]: only for HA entity ids (entity_id()), which cannot hold uppercase."""
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
 def id_part(text):
-    """Case-preserving slug [A-Za-z0-9_] for unique_ids and topics, which HA and MQTT accept in any case."""
     return re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
 
 def entity_id(platform, unique_id):
-    """default_entity_id: <platform>.<unique_id> lowercased (HA entity ids are lowercase only). The one place topic id and entity id may differ, by case."""
     return f"{platform}.{id_slug(unique_id)}"
 
 def get_machine_id():
-    """The slot of this machine, case kept: MACHINE_ID from .env exactly as written (Finnish area + machine, e.g. Olohuone_PC1), else the hostname as-is."""
-    load_dotenv()
-    machine_id = os.getenv("MACHINE_ID") or ""
+    machine_id = env_str("MACHINE_ID")
     if not machine_id:
         return get_hostname()
     if not re.fullmatch(r"[A-Za-z0-9]+(_[A-Za-z0-9]+)*", machine_id):
@@ -44,27 +28,21 @@ def get_machine_id():
     return machine_id
 
 def machine_name():
-    """Display name of the machine: MACHINE_ID with underscores as spaces (Olohuone_PC1 -> "Olohuone PC1"), else the hostname as-is."""
-    return get_machine_id().replace("_", " ") if os.getenv("MACHINE_ID") else get_hostname()
+    return get_machine_id().replace("_", " ") if env_str("MACHINE_ID") else get_hostname()
 
 def slot_id(name):
-    """Object id of a fixed-name host entity (or availability object): <machine_id>_<name>."""
     return f"{get_machine_id()}_{name}"
 
 def get_mqtt_settings():
-    load_dotenv()
     return {
-        "host": os.getenv("MQTT_HOST", "localhost"),
-        "port": int(os.getenv("MQTT_PORT", "1883")),
-        "user": os.getenv("MQTT_USER") or None,
-        "password": os.getenv("MQTT_PASS") or None,
-        "prefix": os.getenv("MQTT_PREFIX", "homeassistant"),
+        "host": env_str("MQTT_HOST", "localhost"),
+        "port": env_int("MQTT_PORT", 1883),
+        "user": env_str("MQTT_USER") or None,
+        "password": env_str("MQTT_PASSWORD") or None,
+        "prefix": env_str("MQTT_PREFIX", "homeassistant"),
     }
 
 def make_device(kind="linux"):
-    """The machine's HA device <kind>_host_<machine_id> (case kept), named machine_name(), with manufacturer
-    and model from DMI (Linux) or WMI (Windows). The hostname is the model only when those are empty and it
-    differs from the slot."""
     from lib.board_common import machine_hardware_info
     machine_id = get_machine_id()
     device_id = f"{kind}_host_{machine_id}"
@@ -79,13 +57,9 @@ def make_device(kind="linux"):
     return device, device_id
 
 def make_child_device(parent_device, identifier, name):
-    """HA child device (HA 2026.11+, MQTT `child_device`): a part of the parent device, with its own name and entities and
-    the parent's area. Only identifiers and name; it cannot move to another parent."""
     return {**parent_device, "child_device": {"identifiers": [identifier], "name": name}}
 
 def machine_count(prefix, availability_topic, name, metric, device):
-    """Diagnostic count sensor <slot>_<metric> on the machine device, for collectors whose other entities sit on
-    child devices."""
     obj = slot_id(metric)
     state = f"{prefix}/sensor/{obj}/state"
     disc = make_sensor_discovery(name, state, availability_topic, obj, device, state_class="measurement", entity_category="diagnostic")
@@ -98,9 +72,6 @@ def _availability(availability_topic):
 
 def make_sensor_discovery(name, state_topic, availability_topic, unique_id, device,
                           unit=None, device_class=None, state_class=None, **extra):
-    """Sensor discovery. availability_topic None: no availability (run-once). unit / device_class / state_class
-    are left out when None. extra: more discovery keys (json_attributes_topic, suggested_display_precision,
-    entity_category, ...)."""
     optional = {"unit_of_measurement": unit, "device_class": device_class, "state_class": state_class}
     return {
         "name": name,
@@ -161,10 +132,7 @@ def make_number_discovery(name, state_topic, command_topic, availability_topic, 
     return d
 
 def switch_mode(env_name):
-    mode = os.getenv(env_name) or "read_only"
-    if mode not in ("read_only", "control"):
-        raise SystemExit(f"{env_name} must be read_only or control, got {mode!r}")
-    return mode
+    return env_choice(env_name, ("read_only", "control"), "read_only")
 
 def make_switch_on_message(tag, mode, state_topic, get_state, act):
     def on_message(client, userdata, msg):
@@ -194,16 +162,7 @@ def _payload_bytes(payload):
 def _retain(args, kwargs):
     return kwargs.get("retain", args[1] if len(args) > 1 else False)
 
-
 def _repeat_online(client, will_topic, will_payload, replay_states=False):
-    """Repeat non-retained 'online' on will_topic DISCOVERY_SETTLE_SEC after each 'online' the collector publishes.
-
-    on_connect publishes discovery then 'online' (on connect, HA 'online' and rediscovery); HA subscribes to an
-    entity's topics only once it has processed its discovery, so that first 'online' is usually lost. With
-    replay_states, the last non-retained payload of every non-config topic is repeated with it, for collectors that
-    publish slowly. Several 'online' within the delay give one repeat. Publishing the will payload (usually
-    'offline') or disconnect() cancels it and stops repeats, so a shutdown cannot be followed by a late 'online'.
-    """
     lock = threading.Lock()
     orig_publish = client.publish
     orig_disconnect = client.disconnect
@@ -220,9 +179,9 @@ def _repeat_online(client, will_topic, will_payload, replay_states=False):
         with lock:
             if state["stopped"] or not client.is_connected():
                 return
-            orig_publish(will_topic, "online")  # not retained
+            orig_publish(will_topic, "online")
             for topic, payload in list(last.items()):
-                orig_publish(topic, payload)  # not retained
+                orig_publish(topic, payload)
 
     def publish(topic, payload=None, *args, **kwargs):
         with lock:
@@ -247,16 +206,7 @@ def _repeat_online(client, will_topic, will_payload, replay_states=False):
     client.publish = publish
     client.disconnect = disconnect
 
-
 def _watch_discovery(client, prefix):
-    """Republish discovery when Home Assistant clears it (rediscovery).
-
-    Deleting an MQTT entity or device in HA publishes a zero-length retained payload to each of its config topics.
-    Every config topic this collector publishes non-empty is subscribed; a zero-length payload arriving on one of
-    them re-runs on_connect (all current discovery plus 'online', as on HA 'online') DISCOVERY_SETTLE_SEC after the
-    last one, so deleting a device gives one republish. A config topic the collector clears itself (hardware that
-    left) is dropped from the watch first, so its own clear never triggers it.
-    """
     orig_publish = client.publish
     lock = threading.Lock()
     watched = set()
@@ -294,7 +244,6 @@ def _watch_discovery(client, prefix):
 
     client.publish = publish
     client.message_callback_add(f"{prefix}/+/+/config", on_config)
-
 
 def create_client(client_id, settings, will_topic=None, will_payload="offline", replay_states=False):
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)

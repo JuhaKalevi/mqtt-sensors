@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Drive temperature (drivetemp + nvme hwmon, else in-process SAT SMART via SG_IO) → MQTT + Home Assistant discovery."""
+
 import ctypes, errno, fcntl, json, os, re, sys, time
 from pathlib import Path
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_child_device, make_sensor_discovery,
     create_client, id_part, slot_id, machine_count
 )
+from lib.env_common import env_float, env_str
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device()
 CLIENT_ID = f"hwmon-drive-temperature-{MACHINE_ID}"
 settings = get_mqtt_settings()
 PREFIX = settings["prefix"]
-INTERVAL = float(os.getenv("DRIVE_TEMPERATURE_INTERVAL") or "60")
-DEBUG = os.getenv("DRIVE_TEMPERATURE_DEBUG") == "1"
+INTERVAL = env_float("DRIVE_TEMPERATURE_INTERVAL_SEC", 60)
+DEBUG = env_str("DRIVE_TEMPERATURE_DEBUG") == "1"
 DRIVE = "hwmon_drive_temperature_"
 AVAIL_OBJ = slot_id("hwmon_drive_temperature")
 AVAIL_T = f"{PREFIX}/sensor/{AVAIL_OBJ}/availability"
@@ -86,7 +87,6 @@ def usb_parent(dev):
     return None
 
 def scsi_vendor(dev):
-    """SCSI vendor string from sysfs, or empty. NVMe often has only a PCI hex id, which is ignored later."""
     for p in (dev, dev / "device"):
         value = read_opt(p / "vendor")
         if value:
@@ -94,7 +94,6 @@ def scsi_vendor(dev):
     return ""
 
 def drive_vendor_from_model(model):
-    """Seagate ST* and Western Digital WDC/WD* model prefixes only; nothing guessed from product families."""
     if re.match(r"ST[A-Z]?\d", model, re.I):
         return "Seagate"
     if re.match(r"(WDC|WD_|WD\d|WD BLACK|WD_BLACK)", model, re.I):
@@ -102,7 +101,6 @@ def drive_vendor_from_model(model):
     return ""
 
 def drive_vendor_name(vendor):
-    """A display vendor, or empty if the sysfs value is a placeholder, ATA/NVMe/USB, or a PCI id."""
     text = (vendor or "").strip()
     if not text or text.lower().startswith("0x"):
         return ""
@@ -123,7 +121,6 @@ def drive_vendor_name(vendor):
     return ""
 
 def drive_display_name(model, vendor=""):
-    """Child device name: prepend the vendor when the model string does not already carry it."""
     model = (model or "Drive").strip() or "Drive"
     vendor = drive_vendor_name(vendor) or drive_vendor_from_model(model)
     if not vendor:
@@ -152,7 +149,6 @@ def identity(dev, model="", serial=""):
     return model or "Drive", serial, ident, usb is not None, scsi_vendor(dev)
 
 def entry(ids):
-    """A drive is a child device of this machine, keyed by its ident (case kept, no hostname); diagnostic temperature."""
     model, serial, ident, usb, vendor = ids
     name = drive_display_name(model, vendor)
     obj = f"{DRIVE}{id_part(ident)}"
@@ -174,9 +170,7 @@ def announce(d):
     client.publish(d["config"], json.dumps(d["discovery"]))
 
 def unlink(d):
-    """Remove a drive that left this machine from HA. A machine that has it now gets the cleared config too, and
-    republishes it (rediscovery) as its own child: HA cannot move a child device to another parent otherwise."""
-    client.publish(d["config"], "", retain=True)  # retained: clear stored message
+    client.publish(d["config"], "", retain=True)
 
 def block_name(dev, fallback):
     try:
@@ -418,7 +412,7 @@ def poll_sat(s):
         log(f"{s['name']}: power mode unknown ({err}), reading anyway; may keep drive spinning")
     _, t = read_smart(s, s["op"])
     if t is not None:
-        client.publish(s["state"], "%.1f" % t, retain=True)  # retained: slow interval
+        client.publish(s["state"], "%.1f" % t, retain=True)
 
 def candidate(b):
     return read_opt(b / "removable") != "1" and read_opt(b / "size") not in ("", "0")
@@ -495,9 +489,9 @@ try:
                 val = int(d["fd"].read())
             except (OSError, ValueError):
                 continue
-            client.publish(d["state"], "%.1f" % (val / 1000.0), retain=True)  # retained: slow interval
+            client.publish(d["state"], "%.1f" % (val / 1000.0), retain=True)
         sync_sat()
-        client.publish(COUNT["state"], str(len(drives) + sum(s["mode"] == "sat" for s in sat_drives.values())), retain=True)  # retained: slow interval
+        client.publish(COUNT["state"], str(len(drives) + sum(s["mode"] == "sat" for s in sat_drives.values())), retain=True)
         if collecting_quirks:
             log_quirk_suggestions()
             collecting_quirks = False

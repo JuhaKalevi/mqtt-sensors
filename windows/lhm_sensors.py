@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Windows hardware temperatures, fans, voltages, clocks and loads → MQTT + HA (LibreHardwareMonitor HTTP, 5 s).
 
-Linux reference: hwmon_sensors.py. Read path is not shared.
-"""
 import functools, json, math, os, re, subprocess, sys, time, http.client
 from pathlib import Path
 from urllib.parse import urlparse
@@ -13,6 +10,7 @@ from lib.mqtt_common import (
     slot_id
 )
 from lib.board_common import pick_board_id
+from lib.env_common import env_required
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device("windows")
@@ -36,7 +34,6 @@ def slug(text):
 
 @functools.cache
 def board_id():
-    """Win32_BaseBoard serial, else Win32_ComputerSystemProduct UUID, else manufacturer + product (one PowerShell query)."""
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     info.wShowWindow = 0
@@ -52,7 +49,6 @@ def board_id():
     return pick_board_id(*(line.strip() for line in lines))
 
 def unique_of(sid):
-    """Motherboard-keyed, like hwmon_sensors.py: LHM sensor ids repeat across machines."""
     return f"mb_{board_id()}_lhm_{slug(sid)}"
 
 def parse_value(value):
@@ -86,8 +82,7 @@ def walk(node, hardware, out):
 
 @functools.cache
 def lhm_conn():
-    """LHM_URL is read here, not at import."""
-    lhm = urlparse(os.environ["LHM_URL"])
+    lhm = urlparse(env_required("LHM_URL"))
     if lhm.scheme != "http" or not lhm.hostname or lhm.port is None:
         raise SystemExit("LHM_URL must be http://host:port")
     return http.client.HTTPConnection(lhm.hostname, lhm.port, timeout=5)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chia farm size → MQTT + Home Assistant discovery (farmer + full node RPC)."""
+
 import time, json, ssl, http.client
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id

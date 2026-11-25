@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hwmon temperatures, fans and voltages → MQTT + Home Assistant discovery (held sysfs fds, 5 s)."""
+
 import json, os, re, signal, time
 from pathlib import Path
 from lib.mqtt_common import (
@@ -7,6 +7,7 @@ from lib.mqtt_common import (
     slot_id
 )
 from lib.board_common import dmi_board_id
+from lib.env_common import env_str
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device()
@@ -27,7 +28,6 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
 def inputs():
-    """(chip, input, label, path, kind) of every hwmon input, from directory listings and names only."""
     chips = []
     for d in sorted(Path("/sys/class/hwmon").iterdir()):
         name = (d / "name").read_text().strip()
@@ -47,17 +47,15 @@ def inputs():
             yield chip, inp, lf.read_text().strip() if lf.exists() else inp, f, m.group(1)
 
 def main_chip(chip):
-    """CPU and GPU chips: only their temperatures are on the device page, everything else under Diagnostic."""
     return any(chip == n or chip.startswith(f"{n}_") for n in MAIN_CHIPS)
 
 def name_of(chip, inp):
     return f"hwmon_{slug(chip)}_{inp}"
 
 def unique_of(chip, inp):
-    """Motherboard-keyed: chip-and-channel names collide across machines, so the board id goes in front."""
     return f"mb_{BOARD}_{name_of(chip, inp)}"
 
-EXCLUDE = {x.strip() for x in os.environ["HWMON_SENSORS_EXCLUDE"].split(",") if x.strip()}
+EXCLUDE = {x.strip() for x in env_str("HWMON_SENSORS_EXCLUDE").split(",") if x.strip()}
 sensors = []
 for chip, inp, label, f, k in inputs():
     if f"{chip}/{label}" in EXCLUDE:

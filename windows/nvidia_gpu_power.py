@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Windows NVIDIA GPU power + energy → MQTT + HA (nvidia-smi --loop).
 
-Linux reference: nvidia_gpu_power.py. Same object ids. No select(); N lines per sample.
-"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,6 +11,7 @@ from lib.mqtt_common import (
 from lib.nvidia_common import (
     gpu_entities, gpu_discovery, stall_fields, stat_value, publish_gpu_extras, parse_line, read_n, no_data
 )
+from lib.env_common import env_str
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device("windows")
@@ -41,7 +39,7 @@ ALL_STATS = [
     ("clocks_event_reasons.active", "throttle_reasons", "Throttle Reasons", None, None),
 ]
 
-STATS = ALL_STATS if os.environ["NVIDIA_GPU_STATS"] else []
+STATS = ALL_STATS if env_str("NVIDIA_GPU_STATS") else []
 FIELDS = ",".join(["index", "name", "pci.sub_device_id", "power.draw"] + [s[0] for s in STATS] + stall_fields(STATS) + (["memory.total"] if STATS else []) + ["uuid"])
 QUERY = ["nvidia-smi", f"--query-gpu={FIELDS}", "--format=csv,noheader,nounits"]
 

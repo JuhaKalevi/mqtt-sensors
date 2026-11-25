@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CPU package power + energy → MQTT + Home Assistant discovery (RAPL/powercap)."""
+
 import time, glob, re, json
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_power_discovery, make_energy_discovery,
@@ -40,18 +40,16 @@ DISCOVERY_ENERGY = make_energy_discovery(
     f"{CPU_MODEL} Package Energy", STATE_ENERGY, AVAIL_T, f"{OBJECT}_energy", DEVICE
 )
 
-def find_pkg_energy():
-    """Return (energy_file, max_range_uj) for the package domain."""
+def package_energy_file():
     for d in glob.glob("/sys/class/powercap/intel-rapl:*"):
         try:
             if open(f"{d}/name").read().strip().startswith("package"):
                 energy_f = open(f"{d}/energy_uj")
                 try:
-                    max_range = int(open(f"{d}/max_energy_range_uj").read().strip())
+                    range_uj = int(open(f"{d}/max_energy_range_uj").read().strip())
                 except (OSError, ValueError):
-                    # Fallback only if the file is missing (very rare)
-                    max_range = 1 << 32
-                return energy_f, max_range
+                    range_uj = 1 << 32
+                return energy_f, range_uj
         except OSError:
             continue
     raise SystemExit("no package RAPL domain found")
@@ -68,9 +66,9 @@ client.on_connect = on_connect
 client.connect(settings["host"], settings["port"], keepalive=60)
 client.loop_start()
 
-f, max_range = find_pkg_energy()
-prev = int(f.read())
-f.seek(0)
+energy_file, range_uj = package_energy_file()
+prev_uj = int(energy_file.read())
+energy_file.seek(0)
 energy_wh = 0.0
 t_prev = time.monotonic()
 
@@ -78,20 +76,19 @@ try:
     while True:
         time.sleep(1.0)
         t_now = time.monotonic()
-        dt = max(t_now - t_prev, 0.001)   # never divide by zero
+        elapsed_sec = max(t_now - t_prev, 0.001)
         t_prev = t_now
 
-        curr = int(f.read())
-        f.seek(0)
+        curr_uj = int(energy_file.read())
+        energy_file.seek(0)
 
-        # Proper wrap-around using the hardware-reported range
-        delta = (curr - prev) % max_range
-        prev = curr
+        wrapped_uj = (curr_uj - prev_uj) % range_uj
+        prev_uj = curr_uj
 
-        power = (delta / 1e6) / dt         # µJ → J → W
-        energy_wh += power * (dt / 3600.0)
+        power_w = (wrapped_uj / 1e6) / elapsed_sec
+        energy_wh += power_w * (elapsed_sec / 3600.0)
 
-        client.publish(STATE_POWER, f"{power:.1f}")
+        client.publish(STATE_POWER, f"{power_w:.1f}")
         client.publish(STATE_ENERGY, f"{energy_wh / 1000.0:.6f}")
 except KeyboardInterrupt:
     pass

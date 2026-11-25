@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pearl network difficulty, block times, block reward → MQTT + HA (pearlchain.live)."""
+
 import json, sys, time, http.client
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

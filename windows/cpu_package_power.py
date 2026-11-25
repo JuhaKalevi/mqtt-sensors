@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Windows CPU package power + energy → MQTT + HA (LibreHardwareMonitor HTTP).
 
-Linux reference: cpu_package_power.py. Same object ids and units. Read path is not shared.
-"""
 import json, os, re, subprocess, sys, time, http.client
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,6 +9,7 @@ from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_power_discovery, make_energy_discovery,
     create_client, slot_id
 )
+from lib.env_common import env_required
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device("windows")
@@ -19,7 +17,7 @@ OBJECT = slot_id("cpu_package_power")
 CLIENT_ID = f"cpu-power-{MACHINE_ID}"
 settings = get_mqtt_settings()
 PREFIX = settings["prefix"]
-LHM = urlparse(os.environ["LHM_URL"])
+LHM = urlparse(env_required("LHM_URL"))
 if LHM.scheme != "http" or not LHM.hostname or LHM.port is None:
     raise SystemExit("LHM_URL must be http://host:port")
 STATE_POWER = f"{PREFIX}/sensor/{OBJECT}/state"

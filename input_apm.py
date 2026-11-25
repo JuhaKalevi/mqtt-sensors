@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mouse, keyboard and total actions per minute → MQTT + Home Assistant discovery (evdev, 60 s window, 5 s)."""
+
 import json, os, select, signal, struct, time
 from collections import deque
 from pathlib import Path

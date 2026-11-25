@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Grok subscription credit usage → MQTT + Home Assistant discovery (Grok CLI billing endpoint, token from the CLI's auth.json)."""
-import json, os, time, http.client
+
+import json, time, http.client
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
+from lib.env_common import env_required, env_float
 
 HOSTNAME = get_hostname()
 DEVICE = {"identifiers": ["grok"], "name": "Grok", "manufacturer": "xAI", "model": "Usage"}
 CLIENT_ID = f"grok-{HOSTNAME}"
 settings = get_mqtt_settings()
 PREFIX = settings["prefix"]
-AUTH_PATH = os.environ["GROK_AUTH_PATH"]
-INTERVAL = float(os.environ["GROK_USAGE_INTERVAL"])
+AUTH_PATH = env_required("GROK_USAGE_AUTH_PATH")
+INTERVAL = env_float("GROK_USAGE_INTERVAL_SEC", 240)
 
 OBJ = "grok_usage"
 AVAIL_T = f"{PREFIX}/sensor/grok/availability"
@@ -55,8 +56,8 @@ try:
         cfg = usage()
         attrs = {"reset": cfg["currentPeriod"]["end"], "period": cfg["currentPeriod"]["type"]}
         attrs.update({p["product"]: p.get("usagePercent", 0.0) for p in cfg.get("productUsage", [])})
-        client.publish(ATTRS, json.dumps(attrs), retain=True)  # retained: slow interval
-        client.publish(STATE, str(cfg.get("creditUsagePercent", 0.0)), retain=True)  # retained: slow interval
+        client.publish(ATTRS, json.dumps(attrs), retain=True)
+        client.publish(STATE, str(cfg.get("creditUsagePercent", 0.0)), retain=True)
         time.sleep(INTERVAL)
 except KeyboardInterrupt:
     pass

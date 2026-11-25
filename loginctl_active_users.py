@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""loginctl active users → MQTT + Home Assistant discovery (session_source())."""
+
 import json, time
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id

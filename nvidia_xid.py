@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NVIDIA Xid errors → MQTT + Home Assistant discovery (/dev/kmsg)."""
+
 import json, os, re, signal
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id

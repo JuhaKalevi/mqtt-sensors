@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""XMR/EUR spot price → MQTT + Home Assistant discovery (Kraken public ticker)."""
+
 import json, sys, time, http.client
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -43,7 +43,7 @@ client.loop_start()
 
 try:
     while True:
-        client.publish(STATE, format(spot(), ".15g"), retain=True)  # retained: read at startup by xmrig_status
+        client.publish(STATE, format(spot(), ".15g"), retain=True)
         time.sleep(60.0)
 except KeyboardInterrupt:
     pass
