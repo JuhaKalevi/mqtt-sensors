@@ -59,7 +59,39 @@ class SystemdServiceManager:
                 proc.terminate()
                 proc.wait()
 
+class WindowsServiceManager:
+    def is_active(self, name):
+        out, _ = self._sc("query", name)
+        return any("STATE" in line and "RUNNING" in line for line in out.splitlines())
+
+    def start(self, name):
+        self._sc_action("start", name)
+
+    def stop(self, name):
+        self._sc_action("stop", name)
+
+    def _hidden(self):
+        info = subprocess.STARTUPINFO()
+        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 0
+        return info
+
+    def _sc(self, action, name):
+        proc = subprocess.run(
+            ["sc.exe", action, name],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            startupinfo=self._hidden(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        )
+        return (proc.stdout or "") + (proc.stderr or ""), proc.returncode
+
+    def _sc_action(self, action, name):
+        _, rc = self._sc(action, name)
+        print(f"{'ON' if action == 'start' else 'OFF'} -> sc {action} {name} rc={rc}", flush=True)
+
 def service_manager():
+    if os.name == "nt":
+        return WindowsServiceManager()
     return SystemdServiceManager()
 
 class LogindSessionSource:

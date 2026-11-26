@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-import json, os, time, http.client
+import json, time, http.client
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, make_switch_discovery, make_number_discovery,
     create_client, slot_id, switch_mode
@@ -8,9 +8,9 @@ from lib.mqtt_common import (
 from lib.nvidia_common import gpu_device, gpu_inventory, gpu_stat_id
 from lib.env_common import env_str, env_int
 from lib.system_common import service_manager
+from lib.wildrig_common import SERVICE, env_file, read_env, write_env, revenue_eur_per_hour, live_gpu_stats
 
-SERVICE = "wildrig-multi"
-ENV_FILE = "/etc/default/wildrig-multi"
+ENV_FILE = env_file()
 GPU_METRICS = (
     ("switch", "wildrig_mining"), ("number", "wildrig_intensity"), ("sensor", "wildrig_hashrate"),
     ("sensor", "wildrig_reject_ratio"), ("sensor", "wildrig_profitability_factor"),
@@ -67,26 +67,7 @@ CARDS = [gpu_card(g) for g in gpu_inventory()]
 BY_BUS = {c["g"]["bus"]: c for c in CARDS}
 COMMANDS = {c["t"][m]["set"]: (m, i) for i, c in enumerate(CARDS) for m in ("wildrig_mining", "wildrig_intensity")}
 
-def read_env():
-    env = {}
-    with open(ENV_FILE) as f:
-        for line in f:
-            key, _, value = line.strip().lstrip("#").strip().partition("=")
-            env[key.strip()] = value.strip()
-    gpu_list = [int(v) for v in env["WILDRIG_GPU_LIST"].split(",") if v]
-    listed = [int(v) for v in env["WILDRIG_INTENSITY"].split(",") if v]
-    saved = [int(v) for v in env.get("WILDRIG_INTENSITY_ALL", "").split(",") if v.isdigit()]
-    intensity = saved if len(saved) == len(CARDS) and all(v in range(32) for v in saved) else [0] * len(CARDS)
-    if len(listed) == len(CARDS) != len(gpu_list):
-        intensity = listed
-    elif len(listed) == len(gpu_list) and all(i in range(len(CARDS)) for i in gpu_list):
-        for i, v in zip(gpu_list, listed):
-            intensity[i] = v
-    if len(listed) not in (len(gpu_list), len(CARDS)) or not gpu_list or any(i not in range(len(CARDS)) for i in gpu_list) or any(v not in range(32) for v in intensity):
-        raise SystemExit(f"{ENV_FILE}: WILDRIG_GPU_LIST needs at least one index below {len(CARDS)}, WILDRIG_INTENSITY one value 0..31 per listed GPU, in list order")
-    return gpu_list, intensity
-
-gpu_list, intensity = read_env()
+gpu_list, intensity = read_env(ENV_FILE, len(CARDS))
 conn = http.client.HTTPConnection(WILDRIG_HOST, WILDRIG_PORT, timeout=5)
 rate = None
 prices = {}
@@ -115,20 +96,9 @@ def summary():
         raise SystemExit(f"WildRig HTTP {resp.status}")
     return json.loads(data)
 
-def write_env(new_list, new_intensity):
+def save_env(new_list, new_intensity):
     global gpu_list, intensity
-    selected = [new_intensity[i] for i in new_list]
-    args = f"--gpu-list {','.join(map(str, new_list))}"
-    if any(selected):
-        args += f" --gpu-intensity {','.join(str(v) if v else '*' for v in selected)}"
-    tmp = f"{ENV_FILE}.tmp"
-    with open(tmp, "w") as f:
-        f.write(f"WILDRIG_GPU_LIST={','.join(map(str, new_list))}\nWILDRIG_INTENSITY={','.join(map(str, selected))}\n")
-        if len(new_list) < len(CARDS):
-            f.write(f"# WILDRIG_INTENSITY_ALL={','.join(map(str, new_intensity))}\n")
-        f.write(f"WILDRIG_ARGS={args}\n")
-    os.replace(tmp, ENV_FILE)
-    gpu_list, intensity = new_list, new_intensity
+    gpu_list, intensity = write_env(ENV_FILE, new_list, new_intensity, len(CARDS))
 
 def mining_set(active):
     return set(gpu_list) if active else set()
@@ -150,18 +120,14 @@ def flush_pending():
         print(f"wildrig_status: ignored turning off the last enabled GPU {gpu_list}; use the WildRig Mining switch", flush=True)
         selected = set(gpu_list)
     restart = active and run and (selected != set(gpu_list) or any(new_intensity[i] != intensity[i] for i in selected))
-    write_env(sorted(selected), new_intensity)
+    save_env(sorted(selected), new_intensity)
     if active and (not run or restart):
         SERVICES.stop(SERVICE)
     if run and (not active or restart):
         SERVICES.start(SERVICE)
 
-def hashrate(avgs):
-    return float(avgs[1] or avgs[0] or 0)
-
-def revenue_eur_per_hour(hr):
-    pearl_eur = prices["pearl_usdt"] * (1 - slippage["pearl_usdt"] / 100.0) * prices["usdt_eur"] * (1 - slippage["usdt_eur"] / 100.0)
-    return hr * rate / 24.0 * pearl_eur
+def profit_rate(hr):
+    return revenue_eur_per_hour(hr, rate, prices, slippage)
 
 def missing_inputs(card):
     missing = []
@@ -189,7 +155,7 @@ def publish_profit(card, now):
             print(f"wildrig_status: profitability waiting on: {', '.join(missing)}", flush=True)
             last_missing_print = now
         return
-    factor = revenue_eur_per_hour(card["last_hr"]) / (card["last_power"] / 1000.0 * spot)
+    factor = profit_rate(card["last_hr"]) / (card["last_power"] / 1000.0 * spot)
     if not card["pf_discovered"]:
         client.publish(t["config"], json.dumps(t["discovery"]))
         card["pf_discovered"] = True
@@ -200,23 +166,7 @@ def publish_stats():
     active = SERVICES.is_active(SERVICE)
     mining = mining_set(active)
     data = summary() if active else None
-    live = {}
-    if data is not None:
-        hw, res, threads = data.get("hwmon") or {}, data["results"], data["hashrate"]["threads"]
-        buses, watts = hw.get("busID") or [], hw.get("power") or []
-        accepted, rejected = res.get("shares_accepted") or [], res.get("shares_rejected") or []
-        if not len(buses) == len(threads) == len(watts) == len(accepted) == len(rejected):
-            note(f"API per-GPU arrays differ in length (busID {len(buses)}, threads {len(threads)}, power {len(watts)}, shares {len(accepted)}/{len(rejected)}), per-GPU values skipped")
-            buses = []
-        for k, bus in enumerate(buses):
-            card = BY_BUS.get(bus)
-            if card is None:
-                note(f"API GPU {k} on bus {bus} matches no nvidia-smi GPU (starting up?), skipped")
-            elif card["g"]["idx"] not in mining:
-                note(f"API reports bus {bus} (GPU {card['g']['idx']}), not in WILDRIG_GPU_LIST {gpu_list}: shown as disabled (the API lists every GPU, or WildRig numbers GPUs differently from nvidia-smi)")
-            else:
-                acc, rej = int(accepted[k]), int(rejected[k])
-                live[bus] = (hashrate(threads[k]), float(watts[k]), 0.0 if acc + rej == 0 else rej * 100.0 / (acc + rej))
+    live = live_gpu_stats(data, BY_BUS, mining, gpu_list, note)
     client.publish(STATE_SW, "ON" if active else "OFF")
     now = time.monotonic()
     for card in CARDS:
@@ -288,7 +238,7 @@ def on_message(client, userdata, msg):
         spot = float(payload)
 
 print(
-    f"wildrig_status: machine={MACHINE_ID} mode={MODE} profit_wanted={PROFIT_WANTED} api={WILDRIG_HOST}:{WILDRIG_PORT} "
+    f"wildrig_status: machine={MACHINE_ID} mode={MODE} profit_wanted={PROFIT_WANTED} api={WILDRIG_HOST}:{WILDRIG_PORT} env={ENV_FILE} "
     f"gpus={[(c['g']['idx'], c['g']['name'], c['g']['bus']) for c in CARDS]} gpu_list={gpu_list} intensity={intensity}",
     flush=True,
 )
