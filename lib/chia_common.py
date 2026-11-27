@@ -1,5 +1,4 @@
-from pathlib import Path
+from lib.user_common import desktop_home
 
 def chia_root():
-    import pwd
-    return Path(pwd.getpwuid(1000).pw_dir) / ".chia" / "mainnet"
+    return desktop_home() / ".chia" / "mainnet"

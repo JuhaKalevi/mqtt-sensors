@@ -26,6 +26,7 @@ Collectors on a host share one Home Assistant device `linux_host_<slot>`, named 
 | `loginctl_active_users.py` | comma-separated users with `active`/`online` sessions | `/run/systemd/users` |
 | `lightdm_active.py` | switch: LightDM running | `lightdm.service` |
 | `ollama_active.py` | switch: Ollama running | `ollama.service` |
+| `bluetooth_audio.py` | switches: Bluetooth service, Bluetooth radio; connected Bluetooth devices, audio outputs and inputs (names as attributes), default output; Bluetooth errors (diagnostic) | `bluetoothctl`, uid 1000 `pactl`, journal, sysfs, `BLUETOOTH_AUDIO_INTERVAL_SEC` |
 | `hwmon_drive_temperature.py` | per-drive temperature (°C), diagnostic | `/sys/class/hwmon` + SAT `SG_IO`, every 60 s |
 | `power_supply_battery.py` | per-battery capacity (%) | `/sys/class/power_supply`, each second |
 | `hwmon_sensors.py` | every hwmon temperature (°C), fan (RPM) and voltage (V) | held `/sys/class/hwmon` fds, 5 s |
@@ -81,6 +82,8 @@ WildRig has no control API. `WILDRIG_SWITCH_MODE=control` (default `read_only`) 
 ## Other collectors
 
 `lightdm_active.py` and `ollama_active.py` are switches. `LIGHTDM_SWITCH_MODE` and `OLLAMA_SWITCH_MODE` are `read_only` (default: commands are ignored and the real state is republished) or `control` (start/stop the unit).
+
+`bluetooth_audio.py`: `BLUETOOTH_SWITCH_MODE=control` lets `Bluetooth Service` restart (`ON`) or stop (`OFF`) `bluetooth.service`, and `Bluetooth Radio` power the adapter on (clearing an rfkill soft block) or off. A service that will not come back on, or a radio that stays off with `adapter: missing`, usually needs a reboot. `Bluetooth Errors` counts warnings and errors from `bluetooth.service` and Bluetooth kernel messages this boot within `BLUETOOTH_ERRORS_WINDOW_SEC`. Audio is read with `pactl` as uid 1000 (PulseAudio or PipeWire); it is unknown when that user has no sound server.
 
 `NVIDIA_GPU_STATS` set to any non-empty value adds GPU health stats; empty or unset keeps power and energy only. Fields reported as `[N/A]` / `[Not Supported]` get no entity.
 
@@ -155,6 +158,11 @@ Moving a machine: change `MACHINE_ID` and restart its collectors. The new slot's
 | `ELECTRICITY_HA_ENTITY` | Home Assistant spot price entity (default `sensor.porssisahko_electricity_price`) |
 | **Unit switches** | |
 | `LIGHTDM_SWITCH_MODE`, `OLLAMA_SWITCH_MODE` | `read_only` (default) or `control` |
+| **Bluetooth and audio** | |
+| `BLUETOOTH_SWITCH_MODE` | `read_only` (default) or `control` |
+| `BLUETOOTH_AUDIO_INTERVAL_SEC` | seconds between polls (default 10) |
+| `BLUETOOTH_ERRORS_WINDOW_SEC` | error counting window (default 3600) |
+| `BLUETOOTH_ERRORS_IGNORE` | regex of log lines not counted (default `plugin_init\|sap_server\|sap-server`) |
 | **Hardware sensors** | |
 | `NVIDIA_GPU_STATS` | non-empty adds GPU health stats; empty or unset is power + energy only |
 | `HWMON_SENSORS_EXCLUDE` | `chip/label` list hidden by `hwmon_sensors.py`; empty or unset hides none |
