@@ -19,7 +19,7 @@ Collectors on a host share one Home Assistant device `linux_host_<slot>`, named 
 | collector | what HA shows | source (held open) |
 |---|---|---|
 | `cpu_package_power.py` | package power (W), energy (kWh) | RAPL `energy_uj` fd |
-| `nvidia_gpu_power.py` | per-GPU power (W), energy (kWh) | one `nvidia-smi --loop=1` |
+| `nvidia_gpu_power.py` | per GPU: power (W), energy (kWh); GPU count on the machine | one `nvidia-smi --loop=1` |
 | `chia_farm_size.py` | plots, on-disk TiB, effective TiB, netspace EiB, ETA to win (s) | farmer `:8559` + full node `:8555` TLS |
 | `chia_recompute_server_processing_time.py` | recompute processing time (s) | `journalctl -u chia_recompute_server -f` |
 | `chia_harvester_processing_time.py` | harvester processing time (s), plot count | uid 1000 `debug.log` fd, reopened on daily rotate |

@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.chdir(Path(__file__).resolve().parents[1])
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device,
-    create_client, slot_id
+    create_client, slot_id, machine_count
 )
 from lib.nvidia_common import (
     gpu_entities, gpu_discovery, stall_fields, stat_value, publish_gpu_extras, parse_line, read_n, no_data
@@ -55,9 +55,10 @@ if not rows:
 
 gpus = []
 for g in rows:
-    gpus.append(gpu_entities(PREFIX, AVAIL_T, g, STATS, DEVICE, len(rows) > 1))
+    gpus.append(gpu_entities(PREFIX, AVAIL_T, g, STATS, DEVICE))
 gpu_by_idx = {g["idx"]: g for g in gpus}
 expected = len(gpus)
+COUNT = machine_count(PREFIX, AVAIL_T, "GPU Count", "nvidia_gpu_count", DEVICE)
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
     if reason_code == 0:
@@ -65,6 +66,8 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
         for g in gpus:
             for config, disc in gpu_discovery(g):
                 client.publish(config, json.dumps(disc))
+        client.publish(COUNT["config"], json.dumps(COUNT["discovery"]))
+        client.publish(COUNT["state"], str(len(gpus)))
         client.publish(AVAIL_T, "online")
 
 client = create_client(CLIENT_ID, settings, will_topic=AVAIL_T)

@@ -141,7 +141,7 @@ def _stall_entity(prefix, availability_topic, g, device, metric, title, unit, de
         json_attributes_topic=attrs, entity_category="diagnostic")
     return {"state": state, "config": f"{prefix}/sensor/{obj}/config", "disc": disc, "attrs": attrs}
 
-def gpu_entities(prefix, availability_topic, g, stats, machine_device, multi):
+def gpu_entities(prefix, availability_topic, g, stats, machine_device):
     device = gpu_device(g["uuid"], g["name"], machine_device, g.get("sub_device_id"))
 
     def topics(metric):
@@ -152,13 +152,12 @@ def gpu_entities(prefix, availability_topic, g, stats, machine_device, multi):
         obj = slot_id(f"gpu{g['idx']}_{metric}")
         return obj, f"{prefix}/sensor/{obj}/state", f"{prefix}/sensor/{obj}/config"
 
-    base = f"{g['name']} (GPU {g['idx']})" if multi else g["name"]
     obj_p, state_p, config_p = slot_topics("power")
     obj_e, state_e, config_e = slot_topics("energy")
     entry = {
         "idx": g["idx"], "state_p": state_p, "state_e": state_e, "config_p": config_p, "config_e": config_e,
-        "disc_p": make_power_discovery(f"{base} Power", state_p, availability_topic, obj_p, machine_device),
-        "disc_e": make_energy_discovery(f"{base} Energy", state_e, availability_topic, obj_e, machine_device),
+        "disc_p": make_power_discovery("Power", state_p, availability_topic, obj_p, device),
+        "disc_e": make_energy_discovery("Energy", state_e, availability_topic, obj_e, device),
         "energy_wh": 0.0, "stats": [], "mem_attrs": None,
         "stall": {"link": None, "slowdown": None, "slowdown_changes": 0, "last_slowdown": None},
     }
