@@ -77,7 +77,7 @@ WILDRIG_INTENSITY=0,0
 WILDRIG_ARGS=--gpu-list 0,1
 ```
 
-WildRig has no control API. `WILDRIG_SWITCH_MODE=control` (default `read_only`) lets the mining switch start and stop the unit, and lets per-GPU enable switches and intensity sliders rewrite `/etc/default/wildrig-multi` and restart the unit while it runs. Commands are applied once a second. The machine device has the mining switch; everything else is on the GPU child device, matched by PCI bus (`hwmon.busID` against nvidia-smi `pci.bus_id`). Profitability uses Pearl/USDT × USDT/EUR with slippage, and either `ELECTRICITY_EUR_PER_KWH_TOPIC` or `ELECTRICITY_EUR_PER_KWH` (no Home Assistant poll).
+WildRig has no control API. `WILDRIG_SWITCH_MODE=control` (default `read_only`) lets the mining switch start and stop the unit, and lets per-GPU enable switches and intensity sliders rewrite `/etc/default/wildrig-multi` and restart the unit while it runs. Commands are applied once a second. The machine device has the mining switch; everything else is on the GPU child device, matched by PCI bus (`hwmon.busID` against nvidia-smi `pci.bus_id`). Profitability uses Pearl/USDT × USDT/EUR with slippage, and either `ELECTRICITY_EUR_PER_KWH_TOPIC` or `ELECTRICITY_EUR_PER_KWH` (no Home Assistant poll). Windows: `windows/wildrig_status.py` publishes the same entities; see [windows/README.md](windows/README.md).
 
 ## Other collectors
 
@@ -150,6 +150,7 @@ Moving a machine: change `MACHINE_ID` and restart its collectors. The new slot's
 | **WildRig Multi** | |
 | `WILDRIG_HOST`, `WILDRIG_PORT` | WildRig Multi API (default `127.0.0.1:60061`) |
 | `WILDRIG_SWITCH_MODE` | `read_only` (default) or `control` |
+| `WILDRIG_ENV_FILE` | GPU list / intensity file; empty uses `/etc/default/wildrig-multi` on Linux, `%PROGRAMDATA%\wildrig-multi\wildrig-multi.env` on Windows |
 | **Electricity price** (topic or fixed; Home Assistant only when neither is set; `wildrig_status.py` uses topic or fixed only) | |
 | `ELECTRICITY_EUR_PER_KWH_TOPIC` | MQTT topic with €/kWh |
 | `ELECTRICITY_EUR_PER_KWH` | fixed €/kWh |

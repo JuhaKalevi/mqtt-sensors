@@ -1,4 +1,4 @@
-import json, re, subprocess
+import json, os, re, subprocess
 from lib.mqtt_common import (
     id_slug, slot_id, make_child_device, make_power_discovery, make_energy_discovery, make_sensor_discovery
 )
@@ -60,8 +60,18 @@ def gpu_stat_id(uuid, name, metric):
 def gpu_device(uuid, name, machine_device, sub_device_id=""):
     return make_child_device(machine_device, gpu_device_id(uuid), gpu_child_name(name, sub_device_id))
 
+def _hidden_run(args):
+    kw = dict(capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if os.name == "nt":
+        info = subprocess.STARTUPINFO()
+        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 0
+        kw["startupinfo"] = info
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return subprocess.run(args, **kw)
+
 def gpu_inventory():
-    out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name,pci.bus_id,pci.sub_device_id", "--format=csv,noheader"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+    out = _hidden_run(["nvidia-smi", "--query-gpu=index,uuid,name,pci.bus_id,pci.sub_device_id", "--format=csv,noheader"]).stdout
     rows = [[p.strip() for p in line.split(",")] for line in out.splitlines() if line.count(",") == 4]
     return [{"idx": int(r[0]), "uuid": r[1], "name": clean_gpu_name(r[2]), "bus": int(r[3].split(":")[1], 16), "sub_device_id": r[4]} for r in rows]
 

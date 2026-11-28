@@ -29,3 +29,7 @@ Upgrade with `git pull`, update `.env` from `.env.example`, then quit and restar
 ## XMRig
 
 `xmrig_status.py` matches the Linux collector on one held HTTP connection. The switch and intensity need `http.restricted=false`. Baseline, plateau, hints and contention handling are shared (`lib/xmrig_common.py`); see the [root README](../README.md#xmrig).
+
+## WildRig Multi
+
+`wildrig_status.py` matches the Linux collector on one held HTTP connection (`WILDRIG_HOST`/`WILDRIG_PORT`). GPU list and intensity come from `WILDRIG_ENV_FILE` (default `%PROGRAMDATA%\wildrig-multi\wildrig-multi.env`), same format as `/etc/default/wildrig-multi`. The mining switch is on when the `wildrig-multi` service is running or the API responds. `WILDRIG_SWITCH_MODE=control` starts and stops that service and rewrites the env file; the service should apply `WILDRIG_ARGS` on start. Profitability is the same as Linux (MQTT or fixed electricity, no Home Assistant poll).

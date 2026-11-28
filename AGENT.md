@@ -31,7 +31,7 @@ Because it all runs as root, spare no effort reducing supply-chain risk. Details
 
 ## Shared code
 
-- Generic MQTT, identity, discovery, client, availability and rediscovery: `lib/mqtt_common.py`. Env helpers: `lib/env_common.py`. Family helpers: `lib/<family>_common.py` (`chia_common`, `nvidia_common`, `board_common`, `system_common`, `user_common`, `xmrig_common`); a new family gets its own module, never `mqtt_common`.
+- Generic MQTT, identity, discovery, client, availability and rediscovery: `lib/mqtt_common.py`. Env helpers: `lib/env_common.py`. Family helpers: `lib/<family>_common.py` (`chia_common`, `nvidia_common`, `board_common`, `system_common`, `user_common`, `xmrig_common`, `wildrig_common`); a new family gets its own module, never `mqtt_common`.
 - Import as `from lib.mqtt_common import ...` / `from lib.env_common import ...` / `from lib.<family>_common import ...`. Root scripts need nothing else. Scripts in `support/` or `windows/` first insert the repo root: `sys.path.insert(0, str(Path(__file__).resolve().parents[1]))`. `lib/` modules import each other the same way.
 
 ## Layout
