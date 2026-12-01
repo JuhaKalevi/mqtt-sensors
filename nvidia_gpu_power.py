@@ -3,7 +3,7 @@
 import time, subprocess, json, signal, os, traceback
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device,
-    create_client, slot_id
+    create_client, slot_id, machine_count
 )
 from lib.nvidia_common import (
     gpu_entities, gpu_discovery, stall_fields, stat_value, publish_gpu_extras, parse_line, read_n, no_data
@@ -40,9 +40,10 @@ first = [r for r in map(parse_line, listed.stdout.splitlines()) if r]
 if not first:
     raise SystemExit(no_data(listed.returncode, listed.stdout + listed.stderr))
 
-gpus = [gpu_entities(PREFIX, AVAIL_T, g, STATS, DEVICE, len(first) > 1) for g in first]
+gpus = [gpu_entities(PREFIX, AVAIL_T, g, STATS, DEVICE) for g in first]
 gpu_by_idx = {g["idx"]: g for g in gpus}
 expected = len(gpus)
+COUNT = machine_count(PREFIX, AVAIL_T, "GPU Count", "nvidia_gpu_count", DEVICE)
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
     if reason_code == 0:
@@ -50,6 +51,8 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
         for g in gpus:
             for config, disc in gpu_discovery(g):
                 client.publish(config, json.dumps(disc))
+        client.publish(COUNT["config"], json.dumps(COUNT["discovery"]))
+        client.publish(COUNT["state"], str(len(gpus)))
         client.publish(AVAIL_T, "online")
 
 client = create_client(CLIENT_ID, settings, will_topic=AVAIL_T)
