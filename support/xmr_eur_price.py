@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 
-import json, sys, time, http.client
+import json, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 HOSTNAME = get_hostname()
 DEVICE_ID = "xmr_eur_price"
@@ -20,12 +21,12 @@ CONFIG = f"{PREFIX}/sensor/{OBJ}/config"
 DISCOVERY = make_sensor_discovery("XMR/EUR Price", STATE, AVAIL_T, OBJ, DEVICE, unit="EUR", device_class="monetary", state_class="measurement",
                                   suggested_display_precision=2)
 
-conn = http.client.HTTPSConnection("api.kraken.com", timeout=15)
+conn = HeldHttp("api.kraken.com", timeout=15, tls=True)
 
 def spot():
-    conn.request("GET", "/0/public/Ticker?pair=XMREUR")
-    resp = conn.getresponse()
-    data = json.loads(resp.read())
+    status, data = conn.request_json("GET", "/0/public/Ticker?pair=XMREUR")
+    if status != 200:
+        raise RuntimeError(f"api.kraken.com HTTP {status}")
     pair = next(iter(data["result"].values()))
     return float(pair["c"][0])
 
@@ -43,7 +44,12 @@ client.loop_start()
 
 try:
     while True:
-        client.publish(STATE, format(spot(), ".15g"), retain=True)
+        try:
+            price = spot()
+        except HTTP_ERRORS as err:
+            print(f"xmr_eur_price: HTTP failed: {err!r}", flush=True)
+        else:
+            client.publish(STATE, format(price, ".15g"), retain=True)
         time.sleep(60.0)
 except KeyboardInterrupt:
     pass

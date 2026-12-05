@@ -131,6 +131,18 @@ def make_number_discovery(name, state_topic, command_topic, availability_topic, 
         d["unit_of_measurement"] = unit
     return d
 
+def make_select_discovery(name, state_topic, command_topic, availability_topic, unique_id, device, options):
+    return {
+        "name": name,
+        "state_topic": state_topic,
+        "command_topic": command_topic,
+        **_availability(availability_topic),
+        "options": list(options),
+        "unique_id": unique_id,
+        "default_entity_id": entity_id("select", unique_id),
+        "device": device,
+    }
+
 def switch_mode(env_name):
     return env_choice(env_name, ("read_only", "control"), "read_only")
 

@@ -37,8 +37,8 @@ Collectors on a host share one Home Assistant device `linux_host_<slot>`, named 
 | `collector_cost.py` | all collectors' CPU (%) and voluntary/nonvoluntary context-switch rates; per-collector breakdown as attributes | `/proc/<pid>/stat` + `status`, 1 s |
 | `nvidia_xid.py` | NVIDIA Xid error count (current boot), `last_xid` and `last_source` as attributes | `/dev/kmsg` |
 | `etc_debian_version.py` | contents of `/etc/debian_version` (text), on change | inotify on `/etc` |
-| `xmrig_status.py` | hashrate (H/s, 60 s), reject ratio (%), mining switch, intensity slider (0–100%), profitability factor | XMRig HTTP + MQTT inputs |
-| `wildrig_status.py` | mining switch; per GPU: enable switch, intensity slider (0 = miner's automatic, 1–31), hashrate, reject ratio (%), Pearl profitability factor | WildRig Multi HTTP + MQTT inputs, `nvidia-smi` once at start |
+| `xmrig_status.py` | hashrate (H/s, 60 s), reject ratio (%), mining mode select, intensity slider (0–100%), profitability factor | XMRig HTTP + MQTT inputs |
+| `wildrig_status.py` | mining mode select; per GPU: enable switch, intensity slider (0 = miner's automatic, 1–31), hashrate, reject ratio (%), Pearl profitability factor | WildRig Multi HTTP + MQTT inputs, `nvidia-smi` once at start |
 | `support/xmr_eur_price.py` | XMR/EUR (EUR) | Kraken public ticker, 60 s |
 | `support/xmr_btc_price.py` | XMR/BTC optional combined `Price` + `Kraken Price` + `KuCoin Price` + `Bitfinex Price` (BTC) | public tickers, 60 s |
 | `support/xmr_network.py` | Monero difficulty, nominal / difficulty-period / current block time (s), block reward (XMR), XMR/H/s/day | xmrchain.net, 60 s |
@@ -53,19 +53,17 @@ Run only the collectors that apply. Energy is `total_increasing` kWh integrated 
 - **Batteries:** sysfs `type=Battery` with `capacity`. `scope=System` stays on the host device; others are child devices named by model. Nodes with the same `model_name` are one battery. A peripheral that leaves is cleared; a machine that has it now republishes it as its child.
 - **Market pairs** (`XMR/EUR`, `XMR/BTC`, `PEARL/USDT`, `USDT/EUR`) are real exchange-traded pairs, one device each. Combine and per-source settings are under Configuration. Expected coin/day ≈ local hashrate × coin/H/s/day.
 
-Topics: `$MQTT_PREFIX/{sensor,binary_sensor,switch,number}/<object>/…` (`config`, `state`, and `set` for switches and numbers). The Home Assistant entity id is `<platform>.<object>`.
+Topics: `$MQTT_PREFIX/{sensor,binary_sensor,switch,number,select}/<object>/…` (`config`, `state`, and `set` for switches, numbers and selects). The Home Assistant entity id is `<platform>.<object>`.
 
 ## XMRig
 
-Needs the HTTP API (`XMRIG_HOST`/`XMRIG_PORT`, `XMRIG_TOKEN` when set). The switch and intensity slider need `http.restricted=false`.
+Needs the HTTP API (`XMRIG_HOST`/`XMRIG_PORT`, `XMRIG_TOKEN` when set). The mining mode and intensity slider need `http.restricted=false`.
 
-- **Switch:** `ON` resumes, `OFF` pauses. This still acts on the host whenever the collector runs (no opt-in mode yet).
-- **Intensity:** threads = `floor(percent * os.cpu_count() / 100)` via `GET`/`PUT /2/config`; minimum 1 thread (0% sets 1). The switch pauses. With XMRig `autosave`, it persists to `config.json`.
+- **Mining mode:** the `XMRig Mining Mode` select is the only machine-level control: `Auto`, `Auto (Manual Intensity)`, `Force On`, `Force On (Manual Intensity)` or `Force Off`. `Force On` resumes and `Force Off` pauses, re-applied every second. `Auto` variants resume at profitability factor ≥ 1.0 and pause below it, at least 5 min between automatic changes and none in the first minute after start. Missing, stale or invalid market inputs, and a hashrate of 0 while the pool is down, are treated as no factor and Auto holds the current state; the factor uses the last good hashrate and watts, so a paused miner can still resume when that value is ≥ 1.0. With no last-good metrics yet, Auto resumes after warm-up to measure. `Auto` and `Force On` also run automatic thread reduction; the Manual Intensity variants leave the intensity slider in charge. The choice is saved as `XMRIG_MINING_MODE` (`auto`, `auto_manual`, `on`, `on_manual`, `off`) in `XMRIG_MODE_FILE` (default `/etc/default/xmrig-mqtt`, `%PROGRAMDATA%\xmrig-mqtt\xmrig-mqtt.env` on Windows) and survives restarts; before the first choice the miner is left alone and the select has no state. `XMRIG_MODE=control` (default `read_only`) lets the select act; `read_only` shows the saved mode and ignores commands. `XMRIG_IDLE_THREADS` (empty or 0, default) keeps Auto pauses as a full pause; set to `1` and Auto instead leaves that many threads running (Force Off still pauses). Hashrate is still published live; the profitability factor keeps the hashrate and watts from just before the idle drop.
+- **Intensity:** threads = `floor(percent * os.cpu_count() / 100)` via `GET`/`PUT /2/config`; a non-zero slider is at least 1 thread. The published value is 0% when the miner is fully paused, and the actual idle intensity when `XMRIG_IDLE_THREADS` is in use. In `control` mode, dragging the slider to 0% selects `Force Off`; resuming restores the previous intensity. With XMRig `autosave`, a thread change persists to `config.json`. Automatic thread reduction (`MiningIntensity` and `Contention` in `lib/xmrig_common.py`, shared with Windows) runs in `Auto` and `Force On`. Hints `XMRIG_POWER_BASELINE_W` and `XMRIG_HASHRATE_PLATEAU_HS` apply from the start; a measurement replaces a hint only within ±5%. A slider command in those modes cancels the current automatic state.
 - **Reject ratio:** `(shares_total - shares_good) / shares_total`.
 - **Profitability factor:** `revenue / cost` (1.0 ≈ break-even). Needs a spot price (see Configuration), MQTT package power, and retained `xmr_per_hs_day` plus XMR/EUR. Missing inputs are printed once a minute.
 - **Mining power:** raw package watts until a 100%-intensity baseline exists (first ~5 min at 100%, or `XMRIG_POWER_BASELINE_W` immediately). Then `min(package_W, f * baseline)` when `f = threads/max_threads < 1`.
-
-`XMRIG_CONTENTION_MODE=control` enables automatic thread reduction (`MiningIntensity` and `Contention` in `lib/xmrig_common.py`, shared with Windows). Hints `XMRIG_POWER_BASELINE_W` and `XMRIG_HASHRATE_PLATEAU_HS` apply from the start; a measurement replaces a hint only within ±5%. A slider command cancels the automatic state.
 
 ## WildRig Multi
 
@@ -77,7 +75,7 @@ WILDRIG_INTENSITY=0,0
 WILDRIG_ARGS=--gpu-list 0,1
 ```
 
-WildRig has no control API. `WILDRIG_SWITCH_MODE=control` (default `read_only`) lets the mining switch start and stop the unit, and lets per-GPU enable switches and intensity sliders rewrite `/etc/default/wildrig-multi` and restart the unit while it runs. Commands are applied once a second. The machine device has the mining switch; everything else is on the GPU child device, matched by PCI bus (`hwmon.busID` against nvidia-smi `pci.bus_id`). Profitability uses Pearl/USDT × USDT/EUR with slippage, and either `ELECTRICITY_EUR_PER_KWH_TOPIC` or `ELECTRICITY_EUR_PER_KWH` (no Home Assistant poll). Windows: `windows/wildrig_status.py` publishes the same entities; see [windows/README.md](windows/README.md).
+WildRig has no control API. `WILDRIG_MODE=control` (default `read_only`) lets the `WildRig Mining Mode` select start and stop the unit, and lets per-GPU enable switches and intensity sliders rewrite `/etc/default/wildrig-multi` and restart the unit while it runs; `read_only` shows the saved mode and ignores commands. The select is the only machine-level control: `Force On` starts and `Force Off` stops the unit (re-applied every second); `Auto` starts it at a profitability factor ≥ 1.0 and stops it below, at least 5 min between automatic changes and none in the first minute after start. WildRig has no automatic intensity. The Auto factor is all enabled GPUs together (summed revenue over summed power, each GPU's last good mining values). Missing, stale or invalid market inputs, and a hashrate of 0 while the pool is down, are treated as no factor and Auto holds the current state; a stopped unit can still start when the factor from those last-good values is ≥ 1.0. With no last-good metrics yet, Auto starts after warm-up to measure. The choice is saved as `WILDRIG_MINING_MODE=auto|on|off` in the same file and survives restarts and per-GPU rewrites; before the first choice the unit is left alone and the select has no state. The select is on the machine device; everything else is on the GPU child device, matched by PCI bus (`hwmon.busID` against nvidia-smi `pci.bus_id`). Profitability uses Pearl/USDT × USDT/EUR with slippage, and either `ELECTRICITY_EUR_PER_KWH_TOPIC` or `ELECTRICITY_EUR_PER_KWH` (no Home Assistant poll). Windows: `windows/wildrig_status.py` publishes the same entities; see [windows/README.md](windows/README.md).
 
 ## Other collectors
 
@@ -146,10 +144,12 @@ Moving a machine: change `MACHINE_ID` and restart its collectors. The new slot's
 | `XMRIG_TOKEN` | XMRig HTTP bearer token, optional |
 | `XMRIG_POWER_BASELINE_W` | 100%-intensity package power hint (W), used until measured; empty has no hint |
 | `XMRIG_HASHRATE_PLATEAU_HS` | 100%-intensity 10 s hashrate hint (H/s), used until measured; empty has no hint |
-| `XMRIG_CONTENTION_MODE` | `control` enables automatic thread reduction; empty is off |
+| `XMRIG_MODE` | `read_only` (default) or `control` for the mining mode select |
+| `XMRIG_MODE_FILE` | saved mining mode; empty uses `/etc/default/xmrig-mqtt` on Linux, `%PROGRAMDATA%\xmrig-mqtt\xmrig-mqtt.env` on Windows |
+| `XMRIG_IDLE_THREADS` | `0` or empty (default): Auto pauses fully; `1` leaves that many threads running instead |
 | **WildRig Multi** | |
 | `WILDRIG_HOST`, `WILDRIG_PORT` | WildRig Multi API (default `127.0.0.1:60061`) |
-| `WILDRIG_SWITCH_MODE` | `read_only` (default) or `control` |
+| `WILDRIG_MODE` | `read_only` (default) or `control` |
 | `WILDRIG_ENV_FILE` | GPU list / intensity file; empty uses `/etc/default/wildrig-multi` on Linux, `%PROGRAMDATA%\wildrig-multi\wildrig-multi.env` on Windows |
 | **Electricity price** (topic or fixed; Home Assistant only when neither is set; `wildrig_status.py` uses topic or fixed only) | |
 | `ELECTRICITY_EUR_PER_KWH_TOPIC` | MQTT topic with €/kWh |

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 
-import json, sys, time, http.client
+import json, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 HOSTNAME = get_hostname()
 DEVICE_ID = "pearl_network"
@@ -44,12 +45,13 @@ DISCOVERY_CUR = sensor("Pearl Current Block Time", STATE_CUR, OBJ_CUR, "s", sugg
 DISCOVERY_REW = sensor("Pearl Block Reward", STATE_REW, OBJ_REW, "PEARL", suggested_display_precision=6)
 DISCOVERY_RATE = sensor("Pearl PEARL per H/s per Day", STATE_RATE, OBJ_RATE, "PEARL/H/s/d")
 
-conn = http.client.HTTPSConnection("pearlchain.live", timeout=15)
+conn = HeldHttp("pearlchain.live", timeout=15, tls=True)
 
 def get(path):
-    conn.request("GET", path)
-    resp = conn.getresponse()
-    return json.loads(resp.read())
+    status, data = conn.request_json("GET", path)
+    if status != 200:
+        raise RuntimeError(f"HTTP {status} {path}")
+    return data
 
 def metrics():
     st = get("/api/explorer/stats")
@@ -82,7 +84,12 @@ client.loop_start()
 
 try:
     while True:
-        difficulty, reward, rate, nominal, period, current, window_secs, window_blocks = metrics()
+        try:
+            difficulty, reward, rate, nominal, period, current, window_secs, window_blocks = metrics()
+        except HTTP_ERRORS as err:
+            print(f"pearl_network: HTTP failed: {err!r}", flush=True)
+            time.sleep(60.0)
+            continue
         client.publish(STATE_DIFF, format(difficulty, ".15g"))
         client.publish(STATE_NOM, format(nominal, ".15g"))
         client.publish(STATE_PER, format(period, ".15g"))

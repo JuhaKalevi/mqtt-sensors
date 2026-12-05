@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 
-import time, json, ssl, http.client
+import time, json, ssl
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, create_client, slot_id
 )
 from lib.chia_common import chia_root
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 MACHINE_ID = get_machine_id()
 DEVICE, DEVICE_ID = make_device()
@@ -59,13 +60,15 @@ def chia_conn(kind, port):
     ctx.verify_mode = ssl.CERT_NONE
     base = CHIA_ROOT / "config" / "ssl" / kind
     ctx.load_cert_chain(str(base / f"private_{kind}.crt"), str(base / f"private_{kind}.key"))
-    c = http.client.HTTPSConnection("localhost", port, context=ctx, timeout=15)
+    c = HeldHttp("localhost", port, timeout=15, tls=True, context=ctx)
     c.connect()
     return c
 
 def rpc(c, path):
-    c.request("POST", path, body=b"{}", headers={"Content-Type": "application/json"})
-    return json.loads(c.getresponse().read())
+    status, data = c.request_json("POST", path, body=b"{}", headers={"Content-Type": "application/json"})
+    if not 200 <= status < 300:
+        raise SystemExit(f"Chia HTTP {status} {path}")
+    return data
 
 def farm_stats():
     data = rpc(farmer, "/get_harvesters_summary")
@@ -97,12 +100,16 @@ client.loop_start()
 
 try:
     while True:
-        plots, size, effective, netspace, eta = farm_stats()
-        client.publish(STATE_PLOTS, str(plots))
-        client.publish(STATE_SIZE, f"{size:.3f}")
-        client.publish(STATE_EFF, f"{effective:.3f}")
-        client.publish(STATE_NET, f"{netspace:.3f}")
-        client.publish(STATE_ETA, f"{eta:.0f}")
+        try:
+            plots, size, effective, netspace, eta = farm_stats()
+        except HTTP_ERRORS as err:
+            print(f"chia_farm_size: HTTP failed: {err!r}", flush=True)
+        else:
+            client.publish(STATE_PLOTS, str(plots))
+            client.publish(STATE_SIZE, f"{size:.3f}")
+            client.publish(STATE_EFF, f"{effective:.3f}")
+            client.publish(STATE_NET, f"{netspace:.3f}")
+            client.publish(STATE_ETA, f"{eta:.0f}")
         time.sleep(1.0)
 except KeyboardInterrupt:
     pass
