@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-import functools, json, math, os, re, subprocess, sys, time, http.client
+import functools, json, math, os, re, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,6 +11,7 @@ from lib.mqtt_common import (
 )
 from lib.board_common import pick_board_id
 from lib.env_common import env_required
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device("windows")
@@ -85,16 +86,13 @@ def lhm_conn():
     lhm = urlparse(env_required("LHM_URL"))
     if lhm.scheme != "http" or not lhm.hostname or lhm.port is None:
         raise SystemExit("LHM_URL must be http://host:port")
-    return http.client.HTTPConnection(lhm.hostname, lhm.port, timeout=5)
+    return HeldHttp(lhm.hostname, lhm.port, timeout=5)
 
 def read_all():
-    conn = lhm_conn()
-    conn.request("GET", "/data.json")
-    resp = conn.getresponse()
-    body = resp.read()
-    if resp.status != 200:
-        raise SystemExit(f"LibreHardwareMonitor HTTP {resp.status}")
-    return walk(json.loads(body), "", [])
+    status, data = lhm_conn().request_json("GET", "/data.json")
+    if status != 200:
+        raise SystemExit(f"LibreHardwareMonitor HTTP {status}")
+    return walk(data, "", [])
 
 conn = lhm_conn()
 conn.connect()
@@ -133,12 +131,17 @@ def stop():
 
 try:
     while True:
-        for sid, _, _, _, raw in read_all():
-            s = sensors.get(sid)
-            if s:
-                value = parse_value(raw)
-                if value is not None:
-                    client.publish(s["state"], str(round(value) if s["fan"] else value))
+        try:
+            rows = read_all()
+        except HTTP_ERRORS as err:
+            print(f"lhm_sensors: HTTP failed: {err!r}", flush=True)
+        else:
+            for sid, _, _, _, raw in rows:
+                s = sensors.get(sid)
+                if s:
+                    value = parse_value(raw)
+                    if value is not None:
+                        client.publish(s["state"], str(round(value) if s["fan"] else value))
         time.sleep(5.0)
 except KeyboardInterrupt:
     pass

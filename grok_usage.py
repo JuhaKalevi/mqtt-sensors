@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 
-import json, time, http.client
+import json, time
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
 from lib.env_common import env_required, env_float
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 HOSTNAME = get_hostname()
 DEVICE = {"identifiers": ["grok"], "name": "Grok", "manufacturer": "xAI", "model": "Usage"}
@@ -20,7 +21,7 @@ CONFIG = f"{PREFIX}/sensor/{OBJ}/config"
 DISCOVERY = make_sensor_discovery("Grok Usage", STATE, AVAIL_T, OBJ, DEVICE,
                                   unit="%", state_class="measurement", json_attributes_topic=ATTRS)
 
-conn = http.client.HTTPSConnection("cli-chat-proxy.grok.com", timeout=15)
+conn = HeldHttp("cli-chat-proxy.grok.com", timeout=15, tls=True)
 conn.connect()
 
 def token():
@@ -29,16 +30,18 @@ def token():
     return next(v["key"] for k, v in auth.items() if k.startswith("https://auth.x.ai::"))
 
 def usage():
-    conn.request("GET", "/v1/billing?format=credits", headers={
+    status, body = conn.request("GET", "/v1/billing?format=credits", headers={
         "Authorization": f"Bearer {token()}",
         "x-xai-token-auth": "xai-grok-cli",
         "Accept": "application/json",
     })
-    resp = conn.getresponse()
-    body = resp.read()
-    if resp.status != 200:
-        raise SystemExit(f"grok_usage: HTTP {resp.status} {body.decode(errors='replace')}")
-    return json.loads(body)["config"]
+    if status != 200:
+        raise SystemExit(f"grok_usage: HTTP {status} {body.decode(errors='replace')}")
+    try:
+        return json.loads(body)["config"]
+    except json.JSONDecodeError:
+        conn.close()
+        raise
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
     if reason_code == 0:
@@ -53,11 +56,14 @@ client.loop_start()
 
 try:
     while True:
-        cfg = usage()
-        attrs = {"reset": cfg["currentPeriod"]["end"], "period": cfg["currentPeriod"]["type"]}
-        attrs.update({p["product"]: p.get("usagePercent", 0.0) for p in cfg.get("productUsage", [])})
-        client.publish(ATTRS, json.dumps(attrs), retain=True)
-        client.publish(STATE, str(cfg.get("creditUsagePercent", 0.0)), retain=True)
+        try:
+            cfg = usage()
+            attrs = {"reset": cfg["currentPeriod"]["end"], "period": cfg["currentPeriod"]["type"]}
+            attrs.update({p["product"]: p.get("usagePercent", 0.0) for p in cfg.get("productUsage", [])})
+            client.publish(ATTRS, json.dumps(attrs), retain=True)
+            client.publish(STATE, str(cfg.get("creditUsagePercent", 0.0)), retain=True)
+        except HTTP_ERRORS as err:
+            print(f"grok_usage: HTTP failed: {err!r}", flush=True)
         time.sleep(INTERVAL)
 except KeyboardInterrupt:
     pass

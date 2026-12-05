@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-import json, sys, time, http.client
+import json, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
 from lib.env_common import env_on, price_combine
+from lib.http_common import HeldHttp
 
 HOSTNAME = get_hostname()
 DEVICE_ID = "xmr_btc_price"
@@ -21,22 +22,16 @@ def sensor(name, obj):
     )
 
 def open_conn(host):
-    return http.client.HTTPSConnection(host, timeout=15)
+    return HeldHttp(host, timeout=15, tls=True)
 
 def ticker(conn, path, read):
-    conn.request("GET", path)
-    resp = conn.getresponse()
-    body = resp.read()
-    if resp.status != 200:
-        raise RuntimeError(f"{conn.host} HTTP {resp.status} {body.decode(errors='replace')}")
-    return read(json.loads(body))
+    status, data = conn.request_json("GET", path)
+    if status != 200:
+        raise RuntimeError(f"{conn.host} HTTP {status}")
+    return read(data)
 
 def reset_conn(src):
-    try:
-        src["conn"].close()
-    except Exception:
-        pass
-    src["conn"] = open_conn(src["host"])
+    src["conn"].close()
 
 def fetch_price(src):
     try:

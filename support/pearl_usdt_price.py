@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-import json, sys, time, http.client
+import json, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
 from lib.env_common import env_float, env_on, price_combine
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 HOSTNAME = get_hostname()
 DEVICE_ID = "pearl_usdt_price"
@@ -20,20 +21,21 @@ def sensor(name, obj, **extra):
     return make_sensor_discovery(name, f"{PREFIX}/sensor/{obj}/state", AVAIL_T, obj, DEVICE, unit="USDT", state_class="measurement",
                                  suggested_display_precision=4, **extra)
 
-gate_conn = http.client.HTTPSConnection("api.gateio.ws", timeout=15)
+gate_conn = HeldHttp("api.gateio.ws", timeout=15, tls=True)
 
 def gate():
-    gate_conn.request("GET", "/api/v4/spot/tickers?currency_pair=PEARL_USDT")
-    resp = gate_conn.getresponse()
-    data = json.loads(resp.read())
+    status, data = gate_conn.request_json("GET", "/api/v4/spot/tickers?currency_pair=PEARL_USDT")
+    if status != 200:
+        raise RuntimeError(f"api.gateio.ws HTTP {status}")
     return float(data[0]["last"])
 
-near_intents_conn = http.client.HTTPSConnection("1click.chaindefuser.com", timeout=15)
+near_intents_conn = HeldHttp("1click.chaindefuser.com", timeout=15, tls=True)
 
 def near_intents():
-    near_intents_conn.request("GET", "/v0/tokens", headers={"User-Agent": "mqtt-sensors"})
-    resp = near_intents_conn.getresponse()
-    usd = {t["assetId"]: float(t["price"]) for t in json.loads(resp.read())}
+    status, data = near_intents_conn.request_json("GET", "/v0/tokens", headers={"User-Agent": "mqtt-sensors"})
+    if status != 200:
+        raise RuntimeError(f"1click.chaindefuser.com HTTP {status}")
+    usd = {t["assetId"]: float(t["price"]) for t in data}
     return usd["nep141:prl.omft.near"] / usd["nep141:usdt.tether-token.near"]
 
 ALL_SOURCES = {
@@ -66,15 +68,18 @@ def main():
     client.loop_start()
     try:
         while True:
-            prices = []
-            for src, (_, fetch, _) in SOURCES.items():
-                price = fetch()
-                prices.append(price)
-                client.publish(f"{PREFIX}/sensor/pearl_usdt_{src}_price/state", format(price, ".15g"))
-            if COMBINE:
-                mode, _, combine_fn = COMBINE
-                client.publish(f"{PREFIX}/sensor/{OBJ}/state", format(combine_fn(prices), ".15g"))
-                client.publish(ATTRS, json.dumps({"mode": mode, "slippage_pct": SLIPPAGE_PCT}))
+            try:
+                prices = []
+                for src, (_, fetch, _) in SOURCES.items():
+                    price = fetch()
+                    prices.append(price)
+                    client.publish(f"{PREFIX}/sensor/pearl_usdt_{src}_price/state", format(price, ".15g"))
+                if COMBINE:
+                    mode, _, combine_fn = COMBINE
+                    client.publish(f"{PREFIX}/sensor/{OBJ}/state", format(combine_fn(prices), ".15g"))
+                    client.publish(ATTRS, json.dumps({"mode": mode, "slippage_pct": SLIPPAGE_PCT}))
+            except HTTP_ERRORS as err:
+                print(f"pearl_usdt_price: HTTP failed: {err!r}", flush=True)
             time.sleep(60.0)
     except KeyboardInterrupt:
         pass

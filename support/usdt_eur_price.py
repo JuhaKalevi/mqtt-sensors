@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-import json, sys, time, http.client
+import json, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.mqtt_common import get_hostname, get_mqtt_settings, create_client, make_sensor_discovery
 from lib.env_common import env_float, env_on, price_combine
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 HOSTNAME = get_hostname()
 DEVICE_ID = "usdt_eur_price"
@@ -20,12 +21,12 @@ def sensor(name, obj, **extra):
     return make_sensor_discovery(name, f"{PREFIX}/sensor/{obj}/state", AVAIL_T, obj, DEVICE, unit="EUR", device_class="monetary", state_class="measurement",
                                  suggested_display_precision=4, **extra)
 
-kraken_conn = http.client.HTTPSConnection("api.kraken.com", timeout=15)
+kraken_conn = HeldHttp("api.kraken.com", timeout=15, tls=True)
 
 def kraken():
-    kraken_conn.request("GET", "/0/public/Ticker?pair=USDTEUR")
-    resp = kraken_conn.getresponse()
-    data = json.loads(resp.read())
+    status, data = kraken_conn.request_json("GET", "/0/public/Ticker?pair=USDTEUR")
+    if status != 200:
+        raise RuntimeError(f"api.kraken.com HTTP {status}")
     pair = next(iter(data["result"].values()))
     return float(pair["c"][0])
 
@@ -56,15 +57,18 @@ def main():
     client.loop_start()
     try:
         while True:
-            prices = []
-            for src, (_, fetch, _) in SOURCES.items():
-                price = fetch()
-                prices.append(price)
-                client.publish(f"{PREFIX}/sensor/usdt_eur_{src}_price/state", format(price, ".15g"))
-            if COMBINE:
-                mode, _, combine_fn = COMBINE
-                client.publish(f"{PREFIX}/sensor/{OBJ}/state", format(combine_fn(prices), ".15g"))
-                client.publish(ATTRS, json.dumps({"mode": mode, "slippage_pct": SLIPPAGE_PCT}))
+            try:
+                prices = []
+                for src, (_, fetch, _) in SOURCES.items():
+                    price = fetch()
+                    prices.append(price)
+                    client.publish(f"{PREFIX}/sensor/usdt_eur_{src}_price/state", format(price, ".15g"))
+                if COMBINE:
+                    mode, _, combine_fn = COMBINE
+                    client.publish(f"{PREFIX}/sensor/{OBJ}/state", format(combine_fn(prices), ".15g"))
+                    client.publish(ATTRS, json.dumps({"mode": mode, "slippage_pct": SLIPPAGE_PCT}))
+            except HTTP_ERRORS as err:
+                print(f"usdt_eur_price: HTTP failed: {err!r}", flush=True)
             time.sleep(60.0)
     except KeyboardInterrupt:
         pass

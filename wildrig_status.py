@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 
-import json, time, http.client
+import json, time
 from lib.mqtt_common import (
     get_machine_id, get_mqtt_settings, make_device, make_sensor_discovery, make_switch_discovery, make_number_discovery,
-    create_client, slot_id, switch_mode
+    create_client, make_select_discovery, slot_id, switch_mode
 )
 from lib.nvidia_common import gpu_device, gpu_inventory, gpu_stat_id
 from lib.env_common import env_str, env_int
 from lib.system_common import service_manager
-from lib.wildrig_common import SERVICE, env_file, read_env, write_env, revenue_eur_per_hour, live_gpu_stats
+from lib.wildrig_common import SERVICE, MODE_KEY, env_file, read_env, write_env, revenue_eur_per_hour, live_gpu_stats
+from lib.http_common import HTTP_ERRORS, HeldHttp
+from lib.mining_common import WILDRIG_MODES, MiningMode, on_mode_command, parse_positive, fresh
 
 ENV_FILE = env_file()
 GPU_METRICS = (
@@ -20,11 +22,11 @@ DEVICE, DEVICE_ID = make_device()
 CLIENT_ID = f"wildrig-{MACHINE_ID}"
 settings = get_mqtt_settings()
 PREFIX = settings["prefix"]
-OBJ_SW = slot_id("wildrig_mining")
+OBJ_MODE = slot_id("wildrig_mining_mode")
 OBJ_AVAIL = slot_id("wildrig")
 
 SERVICES = service_manager()
-MODE = switch_mode("WILDRIG_SWITCH_MODE")
+MODE = switch_mode("WILDRIG_MODE")
 WILDRIG_HOST = env_str("WILDRIG_HOST", "127.0.0.1")
 WILDRIG_PORT = env_int("WILDRIG_PORT", 60061)
 SPOT_TOPIC = env_str("ELECTRICITY_EUR_PER_KWH_TOPIC") or None
@@ -33,10 +35,11 @@ SPOT_FIXED = float(SPOT_FIXED) if SPOT_FIXED not in (None, "") else None
 PROFIT_WANTED = SPOT_TOPIC is not None or SPOT_FIXED is not None
 
 AVAIL_T = f"{PREFIX}/sensor/{OBJ_AVAIL}/availability"
-STATE_SW = f"{PREFIX}/switch/{OBJ_SW}/state"
-CMD_SW = f"{PREFIX}/switch/{OBJ_SW}/set"
-CONFIG_SW = f"{PREFIX}/switch/{OBJ_SW}/config"
-DISCOVERY_SW = make_switch_discovery("WildRig Mining", STATE_SW, CMD_SW, AVAIL_T, OBJ_SW, DEVICE)
+STATE_MODE = f"{PREFIX}/select/{OBJ_MODE}/state"
+CMD_MODE = f"{PREFIX}/select/{OBJ_MODE}/set"
+CONFIG_MODE = f"{PREFIX}/select/{OBJ_MODE}/config"
+CONFIG_SW_REMOVED = f"{PREFIX}/switch/{slot_id('wildrig_mining')}/config"
+DISCOVERY_MODE = make_select_discovery("WildRig Mining Mode", STATE_MODE, CMD_MODE, AVAIL_T, OBJ_MODE, DEVICE, WILDRIG_MODES.values())
 TOPIC_RATE = f"{PREFIX}/sensor/pearl_per_hs_day/state"
 TOPIC_PEARL_USDT = f"{PREFIX}/sensor/pearl_usdt_price/state"
 TOPIC_PEARL_USDT_ATTRS = f"{PREFIX}/sensor/pearl_usdt_price/attributes"
@@ -68,11 +71,14 @@ BY_BUS = {c["g"]["bus"]: c for c in CARDS}
 COMMANDS = {c["t"][m]["set"]: (m, i) for i, c in enumerate(CARDS) for m in ("wildrig_mining", "wildrig_intensity")}
 
 gpu_list, intensity = read_env(ENV_FILE, len(CARDS))
-conn = http.client.HTTPConnection(WILDRIG_HOST, WILDRIG_PORT, timeout=5)
+MINING_MODE = MiningMode(ENV_FILE, MODE_KEY, WILDRIG_MODES)
+conn = HeldHttp(WILDRIG_HOST, WILDRIG_PORT, timeout=5)
 rate = None
 prices = {}
 slippage = {}
 spot = SPOT_FIXED
+rate_seen = pearl_seen = usdt_seen = None
+spot_seen = None
 last_missing_print = 0.0
 pending_main = None
 pending_mining = {}
@@ -86,15 +92,12 @@ def note(message):
 
 def summary():
     try:
-        conn.request("GET", "/")
-        resp = conn.getresponse()
-        data = resp.read()
-    except (ConnectionError, http.client.HTTPException):
-        conn.close()
+        status, data = conn.request_json("GET", "/")
+    except HTTP_ERRORS:
         return None
-    if resp.status != 200:
-        raise SystemExit(f"WildRig HTTP {resp.status}")
-    return json.loads(data)
+    if status != 200:
+        raise SystemExit(f"WildRig HTTP {status}")
+    return data
 
 def save_env(new_list, new_intensity):
     global gpu_list, intensity
@@ -117,7 +120,7 @@ def flush_pending():
     for i in list(pending_mining):
         (selected.add if pending_mining.pop(i) else selected.discard)(i)
     if not selected:
-        print(f"wildrig_status: ignored turning off the last enabled GPU {gpu_list}; use the WildRig Mining switch", flush=True)
+        print(f"wildrig_status: ignored turning off the last enabled GPU {gpu_list}; use the WildRig Mining Mode select", flush=True)
         selected = set(gpu_list)
     restart = active and run and (selected != set(gpu_list) or any(new_intensity[i] != intensity[i] for i in selected))
     save_env(sorted(selected), new_intensity)
@@ -129,17 +132,30 @@ def flush_pending():
 def profit_rate(hr):
     return revenue_eur_per_hour(hr, rate, prices, slippage)
 
-def missing_inputs(card):
+def market_ready(now):
+    return (
+        PROFIT_WANTED
+        and rate is not None and fresh(rate_seen, now)
+        and "pearl_usdt" in prices and fresh(pearl_seen, now)
+        and "usdt_eur" in prices and fresh(usdt_seen, now)
+        and all(pair in slippage for pair in ("pearl_usdt", "usdt_eur"))
+        and spot is not None and spot > 0 and (not SPOT_TOPIC or fresh(spot_seen, now))
+    )
+
+def missing_inputs(card, now):
     missing = []
-    if rate is None:
-        missing.append(f"mqtt {TOPIC_RATE}")
-    for pair, topic in (("pearl_usdt", TOPIC_PEARL_USDT), ("usdt_eur", TOPIC_USDT_EUR)):
-        if pair not in prices:
-            missing.append(f"mqtt {topic}")
+    if rate is None or not fresh(rate_seen, now):
+        missing.append(f"mqtt {TOPIC_RATE}" + ("" if rate is None else " (stale or invalid)"))
+    for pair, topic, seen in (("pearl_usdt", TOPIC_PEARL_USDT, pearl_seen), ("usdt_eur", TOPIC_USDT_EUR, usdt_seen)):
+        if pair not in prices or not fresh(seen, now):
+            missing.append(f"mqtt {topic}" + ("" if pair not in prices else " (stale or invalid)"))
         if pair not in slippage:
             missing.append(f"mqtt {topic.rsplit('/', 1)[0]}/attributes")
-    if spot is None or spot <= 0:
-        missing.append(f"mqtt {SPOT_TOPIC}" if SPOT_TOPIC else "ELECTRICITY_EUR_PER_KWH")
+    if spot is None or spot <= 0 or (SPOT_TOPIC and not fresh(spot_seen, now)):
+        if SPOT_TOPIC:
+            missing.append(f"mqtt {SPOT_TOPIC}" + ("" if spot is None or spot <= 0 else " (stale or invalid)"))
+        else:
+            missing.append("ELECTRICITY_EUR_PER_KWH")
     if card["last_hr"] <= 0:
         missing.append(f"GPU {card['g']['idx']} hashrate (live or last mining)")
     if card["last_power"] <= 0:
@@ -148,7 +164,7 @@ def missing_inputs(card):
 
 def publish_profit(card, now):
     global last_missing_print
-    missing = missing_inputs(card)
+    missing = missing_inputs(card, now)
     t = card["t"]["wildrig_profitability_factor"]
     if missing:
         if now - last_missing_print >= 60.0:
@@ -162,12 +178,35 @@ def publish_profit(card, now):
         print(f"wildrig_status: GPU {card['g']['idx']} profitability factor online (value {factor:.6g})", flush=True)
     client.publish(t["state"], format(factor, ".15g"))
 
+def machine_factor(now):
+    if not market_ready(now):
+        return None
+    cards = [c for c in CARDS if c["g"]["idx"] in gpu_list]
+    if not cards or any(c["last_hr"] <= 0 or c["last_power"] <= 0 for c in cards):
+        return None
+    cost = sum(c["last_power"] for c in cards) / 1000.0 * spot
+    return sum(profit_rate(c["last_hr"]) for c in cards) / cost
+
+def apply_mode(running):
+    global pending_main
+    if MODE != "control":
+        return
+    now = time.monotonic()
+    cards = [c for c in CARDS if c["g"]["idx"] in gpu_list]
+    probe = not cards or any(c["last_hr"] <= 0 or c["last_power"] <= 0 for c in cards)
+    want = MINING_MODE.wanted(machine_factor(now), running, now, probe=probe)
+    if want is None:
+        return
+    print(f"wildrig_status: mining mode {MINING_MODE.label()}: {'start' if want else 'stop'}", flush=True)
+    pending_main = want
+
 def publish_stats():
     active = SERVICES.is_active(SERVICE)
     mining = mining_set(active)
     data = summary() if active else None
     live = live_gpu_stats(data, BY_BUS, mining, gpu_list, note)
-    client.publish(STATE_SW, "ON" if active else "OFF")
+    if MINING_MODE.label():
+        client.publish(STATE_MODE, MINING_MODE.label())
     now = time.monotonic()
     for card in CARDS:
         g, t = card["g"], card["t"]
@@ -175,10 +214,10 @@ def publish_stats():
         client.publish(t["wildrig_mining"]["state"], "ON" if g["idx"] in gpu_list else "OFF")
         client.publish(t["wildrig_intensity"]["state"], str(intensity[g["idx"]]))
         if g["bus"] in live:
-            hr, power, rej = live[g["bus"]]
+            hr, power, rej, hr10 = live[g["bus"]]
             client.publish(t["wildrig_hashrate"]["state"], format(hr, ".15g"))
             client.publish(t["wildrig_reject_ratio"]["state"], format(rej, ".15g"))
-            if hr > 0:
+            if hr10 > 0 and hr > 0:
                 card["last_hr"] = hr
                 if power > 0:
                     card["last_power"] = power
@@ -186,17 +225,19 @@ def publish_stats():
             client.publish(t["wildrig_hashrate"]["state"], "0")
         if PROFIT_WANTED:
             publish_profit(card, now)
+    return active
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
     if reason_code == 0:
         client.subscribe(f"{PREFIX}/status")
-        client.publish(CONFIG_SW, json.dumps(DISCOVERY_SW))
+        client.publish(CONFIG_MODE, json.dumps(DISCOVERY_MODE))
+        client.publish(CONFIG_SW_REMOVED, "", retain=True)
         for card in CARDS:
             for _, metric in GPU_METRICS:
                 t = card["t"][metric]
                 if metric != "wildrig_profitability_factor" or card["pf_discovered"]:
                     client.publish(t["config"], json.dumps(t["discovery"]))
-        for topic in (CMD_SW, *COMMANDS):
+        for topic in (CMD_MODE, *COMMANDS):
             client.subscribe(topic)
         if PROFIT_WANTED:
             for topic in (TOPIC_RATE, TOPIC_PEARL_USDT, TOPIC_PEARL_USDT_ATTRS, TOPIC_USDT_EUR, TOPIC_USDT_EUR_ATTRS):
@@ -206,14 +247,13 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
         client.publish(AVAIL_T, "online")
 
 def on_message(client, userdata, msg):
-    global rate, spot, pending_main
+    global rate, spot, rate_seen, pearl_seen, usdt_seen, spot_seen
     topic = msg.topic
     payload = msg.payload.decode()
-    if topic == CMD_SW:
-        if MODE != "control":
-            print(f"wildrig_status: ignored {payload!r} on {topic} (mode={MODE})", flush=True)
-        elif payload in ("ON", "OFF"):
-            pending_main = payload == "ON"
+    now = time.monotonic()
+    if topic == CMD_MODE:
+        if on_mode_command("wildrig_status", MINING_MODE, MODE, topic, payload):
+            client.publish(STATE_MODE, payload)
         return
     if topic in COMMANDS:
         metric, i = COMMANDS[topic]
@@ -225,17 +265,37 @@ def on_message(client, userdata, msg):
             pending_mining[i] = payload == "ON"
         return
     if topic == TOPIC_RATE:
-        rate = float(payload)
+        value = parse_positive(payload)
+        if value is None:
+            rate_seen = None
+        else:
+            rate = value
+            rate_seen = now
     elif topic == TOPIC_PEARL_USDT:
-        prices["pearl_usdt"] = float(payload)
+        value = parse_positive(payload)
+        if value is None:
+            pearl_seen = None
+        else:
+            prices["pearl_usdt"] = value
+            pearl_seen = now
     elif topic == TOPIC_USDT_EUR:
-        prices["usdt_eur"] = float(payload)
+        value = parse_positive(payload)
+        if value is None:
+            usdt_seen = None
+        else:
+            prices["usdt_eur"] = value
+            usdt_seen = now
     elif topic == TOPIC_PEARL_USDT_ATTRS:
         slippage["pearl_usdt"] = float(json.loads(payload)["slippage_pct"])
     elif topic == TOPIC_USDT_EUR_ATTRS:
         slippage["usdt_eur"] = float(json.loads(payload)["slippage_pct"])
     elif SPOT_TOPIC and topic == SPOT_TOPIC:
-        spot = float(payload)
+        value = parse_positive(payload)
+        if value is None:
+            spot_seen = None
+        else:
+            spot = value
+            spot_seen = now
 
 print(
     f"wildrig_status: machine={MACHINE_ID} mode={MODE} profit_wanted={PROFIT_WANTED} api={WILDRIG_HOST}:{WILDRIG_PORT} env={ENV_FILE} "
@@ -254,7 +314,7 @@ client.loop_start()
 try:
     while True:
         flush_pending()
-        publish_stats()
+        apply_mode(publish_stats())
         time.sleep(1.0)
 except KeyboardInterrupt:
     pass

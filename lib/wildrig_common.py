@@ -1,7 +1,9 @@
 import os
 from lib.env_common import env_str
+from lib.mining_common import WILDRIG_MODES, load_mode
 
 SERVICE = "wildrig-multi"
+MODE_KEY = "WILDRIG_MINING_MODE"
 
 def env_file():
     path = env_str("WILDRIG_ENV_FILE")
@@ -38,6 +40,7 @@ def read_env(path, n_cards):
     return gpu_list, intensity
 
 def write_env(path, new_list, new_intensity, n_cards):
+    mode = load_mode(path, MODE_KEY, WILDRIG_MODES)
     selected = [new_intensity[i] for i in new_list]
     args = f"--gpu-list {','.join(map(str, new_list))}"
     if any(selected):
@@ -48,6 +51,8 @@ def write_env(path, new_list, new_intensity, n_cards):
         if len(new_list) < n_cards:
             f.write(f"# WILDRIG_INTENSITY_ALL={','.join(map(str, new_intensity))}\n")
         f.write(f"WILDRIG_ARGS={args}\n")
+        if mode:
+            f.write(f"{MODE_KEY}={mode}\n")
     os.replace(tmp, path)
     return new_list, new_intensity
 
@@ -76,5 +81,6 @@ def live_gpu_stats(data, by_bus, mining, gpu_list, note):
             note(f"API reports bus {bus} (GPU {card['g']['idx']}), not in WILDRIG_GPU_LIST {gpu_list}: shown as disabled (the API lists every GPU, or WildRig numbers GPUs differently from nvidia-smi)")
         else:
             acc, rej = int(accepted[k]), int(rejected[k])
-            live[bus] = (hashrate(threads[k]), float(watts[k]), 0.0 if acc + rej == 0 else rej * 100.0 / (acc + rej))
+            hr10 = float(threads[k][0] or 0) if threads[k] else 0.0
+            live[bus] = (hashrate(threads[k]), float(watts[k]), 0.0 if acc + rej == 0 else rej * 100.0 / (acc + rej), hr10)
     return live

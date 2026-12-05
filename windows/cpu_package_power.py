@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-import json, os, re, subprocess, sys, time, http.client
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,6 +10,7 @@ from lib.mqtt_common import (
     create_client, slot_id
 )
 from lib.env_common import env_required
+from lib.http_common import HTTP_ERRORS, HeldHttp
 
 MACHINE_ID = get_machine_id()
 DEVICE, _ = make_device("windows")
@@ -81,12 +82,10 @@ def parse_watts(value):
         raise SystemExit(f"LibreHardwareMonitor CPU Package value unreadable: {value!r}")
 
 def read_package_watts():
-    conn.request("GET", "/data.json")
-    resp = conn.getresponse()
-    body = resp.read()
-    if resp.status != 200:
-        raise SystemExit(f"LibreHardwareMonitor HTTP {resp.status}")
-    sensor = find_package(json.loads(body))
+    status, data = conn.request_json("GET", "/data.json")
+    if status != 200:
+        raise SystemExit(f"LibreHardwareMonitor HTTP {status}")
+    sensor = find_package(data)
     if sensor is None:
         raise SystemExit("LibreHardwareMonitor CPU Package sensor missing")
     return parse_watts(sensor["RawValue"])
@@ -113,7 +112,7 @@ client.loop_start()
 
 energy_wh = 0.0
 t_prev = time.monotonic()
-conn = http.client.HTTPConnection(LHM.hostname, LHM.port, timeout=5)
+conn = HeldHttp(LHM.hostname, LHM.port, timeout=5)
 
 def stop():
     client.publish(AVAIL_T, "offline")
@@ -124,13 +123,17 @@ def stop():
 try:
     conn.connect()
     while True:
-        power = read_package_watts()
-        t_now = time.monotonic()
-        dt = max(t_now - t_prev, 0.001)
-        t_prev = t_now
-        energy_wh += power * (dt / 3600.0)
-        client.publish(STATE_POWER, f"{power:.1f}")
-        client.publish(STATE_ENERGY, f"{energy_wh / 1000.0:.6f}")
+        try:
+            power = read_package_watts()
+        except HTTP_ERRORS as err:
+            print(f"cpu_package_power: HTTP failed: {err!r}", flush=True)
+        else:
+            t_now = time.monotonic()
+            dt = max(t_now - t_prev, 0.001)
+            t_prev = t_now
+            energy_wh += power * (dt / 3600.0)
+            client.publish(STATE_POWER, f"{power:.1f}")
+            client.publish(STATE_ENERGY, f"{energy_wh / 1000.0:.6f}")
         time.sleep(1.0)
 except KeyboardInterrupt:
     pass

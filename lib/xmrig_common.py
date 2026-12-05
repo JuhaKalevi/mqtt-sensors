@@ -1,7 +1,19 @@
 #!/usr/bin/env python3
 
-import time
+import os, time
 from collections import deque
+from lib.env_common import env_str
+
+MODE_KEY = "XMRIG_MINING_MODE"
+
+def mode_file():
+    path = env_str("XMRIG_MODE_FILE")
+    if path:
+        return path
+    if os.name == "nt":
+        root = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+        return os.path.join(root, "xmrig-mqtt", "xmrig-mqtt.env")
+    return "/etc/default/xmrig-mqtt"
 
 def log(msg):
     print(f"xmrig_status: {msg}", flush=True)
