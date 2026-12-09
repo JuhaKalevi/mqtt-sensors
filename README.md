@@ -93,14 +93,14 @@ WildRig has no control API. `WILDRIG_MODE=control` (default `read_only`) lets th
 
 ## Grok usage
 
-`grok_usage.py` polls `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` every `GROK_USAGE_INTERVAL_SEC` seconds (default 240; stay under the endpoint's idle drop, around 250–290 s) on one held connection, with the bearer token from the Grok CLI's `auth.json`. It has its own HA device `Grok` (identifier `grok`). Run it on one host only.
+`grok_usage.py` polls `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` every `GROK_USAGE_INTERVAL_SEC` seconds (default 240; stay under the endpoint's idle drop, around 250–290 s) on one held connection, with the bearer token from the Grok CLI's `auth.json`. Non-200 replies (such as 401) are logged and retried with backoff; the collector stays online. It has its own HA device `Grok` (identifier `grok`). Run it on one host only.
 
 1. Install the Grok CLI as the user whose subscription it is.
 2. `grok login --device-auth` as that user. It writes `~/.grok/auth.json`.
 3. Set `GROK_USAGE_AUTH_PATH` to that file's absolute path in `.env` (required).
 4. `systemctl enable --now /root/mqtt-sensors/systemd/grok_usage.service`
 
-The collector re-reads the file each poll and never writes it. The CLI's refresh tokens are single-use, so a second refresher would invalidate the login. The access token lasts only hours. Copy `systemd/user/grok-auth-refresh.service` and `systemd/user/grok-auth-refresh.timer` to `~/.config/systemd/user/`, then `systemctl --user enable --now grok-auth-refresh.timer` and `loginctl enable-linger $USER`. If a refresh is rejected, the CLI deletes `auth.json` and `grok login --device-auth` is needed again.
+The collector re-reads the file each poll and never writes it. The CLI's refresh tokens are single-use, so a second refresher would invalidate the login. The access token lasts only hours. Copy `systemd/user/grok-auth-refresh.service` and `systemd/user/grok-auth-refresh.timer` to `~/.config/systemd/user/`, then `systemctl --user enable --now grok-auth-refresh.timer` and `loginctl enable-linger $USER`. The refresh service uses `TimeoutStartSec=60`. If a refresh is rejected, the CLI deletes `auth.json` and `grok login --device-auth` is needed again.
 
 ## Removing entities
 
